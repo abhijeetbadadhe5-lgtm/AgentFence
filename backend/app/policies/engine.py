@@ -1,6 +1,6 @@
 """AgentFence Policy Decision Engine: RBAC & ABAC Policy Decision Point (PDP)
 """
-import fnmatch
+from fnmatch import fnmatchcase  # case-sensitive on every platform (fnmatch() folds case on Windows)
 from dataclasses import dataclass, asdict
 from typing import Optional, Dict, Any, List
 from sqlalchemy.orm import Session
@@ -110,14 +110,16 @@ class PolicyEngine:
             if pol.role not in ("*", principal_role):
                 continue
             # Check tool pattern (supports glob wildcard)
-            if not fnmatch.fnmatch(tool_name, pol.tool_pattern):
+            if not fnmatchcase(tool_name, pol.tool_pattern):
                 continue
             # Check action pattern
-            if not fnmatch.fnmatch(requested_action, pol.action_pattern):
+            if not fnmatchcase(requested_action, pol.action_pattern):
                 continue
-            # Check resource pattern
-            if resource_id and not fnmatch.fnmatch(resource_id, pol.resource_pattern):
-                continue
+            # Check resource pattern. A request that names no resource cannot satisfy a
+            # restricted pattern, so such a policy must not match.
+            if pol.resource_pattern != "*":
+                if not resource_id or not fnmatchcase(resource_id, pol.resource_pattern):
+                    continue
 
             # Check ABAC conditions
             conditions = pol.get_conditions()
