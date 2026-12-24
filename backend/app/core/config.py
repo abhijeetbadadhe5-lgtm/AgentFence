@@ -36,6 +36,9 @@ class Settings:
     TOKEN_ISSUER: str = os.getenv("AGENTFENCE_ISSUER", "https://auth.agentfence.internal")
     DEFAULT_AUDIENCE: str = os.getenv("AGENTFENCE_AUDIENCE", "agentfence-gateway-v1")
     DEFAULT_TOKEN_EXPIRY_MINUTES: int = int(os.getenv("AGENTFENCE_TOKEN_EXPIRY", "60"))
+    # Failed sign-ins allowed per client and account within the window before 429 responses.
+    LOGIN_MAX_FAILURES: int = int(os.getenv("AGENTFENCE_LOGIN_MAX_FAILURES", "5"))
+    LOGIN_WINDOW_SECONDS: int = int(os.getenv("AGENTFENCE_LOGIN_WINDOW_SECONDS", "900"))
     MAX_DELEGATION_DEPTH: int = int(os.getenv("AGENTFENCE_MAX_DEPTH", "3"))
     
     # Database

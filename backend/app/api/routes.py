@@ -7,6 +7,8 @@ from starlette.responses import JSONResponse
 from app.database.session import get_db
 from app.models.entities import Tenant, User, Agent, MCPTool, ProtectedResource, Policy, DelegationGrant, AuditEvent, AttackSimulationResult
 from app.core.security import security_engine
+from app.core.config import settings
+from app.core.ratelimit import LoginThrottle
 from app.delegation.engine import delegation_engine
 from app.policies.engine import policy_engine
 from app.audit.service import audit_service
@@ -55,6 +57,7 @@ async def health(request: Request):
 
 # 2. Authentication Login (username + password for users, agent_id + agent_secret for agents)
 _INVALID_LOGIN = {"error": "Invalid credentials"}
+login_throttle = LoginThrottle(settings.LOGIN_MAX_FAILURES, settings.LOGIN_WINDOW_SECONDS)
 
 async def login(request: Request):
     try:
@@ -67,12 +70,23 @@ async def login(request: Request):
     agent_id = body.get("agent_id")
     agent_secret = body.get("agent_secret")
 
+    # Throttle per client address and target account, so one attacker cannot lock out everyone.
+    client_host = request.client.host if request.client else "unknown"
+    target = f"agent:{agent_id}" if agent_id else f"user:{username}"
+    throttle_key = f"{client_host}|{target}"
+    retry_after = login_throttle.retry_after(throttle_key)
+    if retry_after is not None:
+        return JSONResponse({"error": "Too many failed sign-in attempts. Try again later."},
+                            status_code=429, headers={"Retry-After": str(retry_after)})
+
     with get_db() as db:
         if agent_id:
             agent = db.query(Agent).filter(Agent.id == agent_id).first()
             # Same generic error for unknown agent, inactive agent, or bad secret (no enumeration).
             if not agent or not agent.is_active or not security_engine.verify_secret(agent_secret or "", agent.secret_hash):
+                login_throttle.record_failure(throttle_key)
                 return JSONResponse(_INVALID_LOGIN, status_code=401)
+            login_throttle.reset(throttle_key)
             token = security_engine.create_identity_token(
                 subject=agent.id,
                 tenant_id=agent.tenant_id,
@@ -94,8 +108,10 @@ async def login(request: Request):
 
         user = db.query(User).filter(User.username == username).first()
         if not user or not security_engine.verify_secret(password or "", user.password_hash):
+            login_throttle.record_failure(throttle_key)
             return JSONResponse(_INVALID_LOGIN, status_code=401)
 
+        login_throttle.reset(throttle_key)
         token = security_engine.create_identity_token(
             subject=user.id,
             tenant_id=user.tenant_id,
