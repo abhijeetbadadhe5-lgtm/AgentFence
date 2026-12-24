@@ -107,7 +107,7 @@ export default function OverviewPage({ onNavigate }: OverviewPageProps) {
                     {e.decision}
                   </span>
                 </td>
-                <td style={{ fontSize: '11.5px', color: e.decision === 'ALLOW' ? 'var(--status-allow)' : 'var(--status-deny)' }}>
+                <td style={{ fontSize: '11.5px', minWidth: '280px', color: e.decision === 'ALLOW' ? 'var(--status-allow)' : 'var(--status-deny)' }}>
                   {e.reason || 'Authorized'}
                 </td>
               </tr>

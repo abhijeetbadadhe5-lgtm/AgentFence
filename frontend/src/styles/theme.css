@@ -243,6 +243,8 @@ body {
   border-radius: 10px;
   padding: 24px;
   margin-bottom: 24px;
+  /* Wide tables scroll inside their card instead of spilling past the window edge. */
+  overflow-x: auto;
 }
 
 .card-title {
