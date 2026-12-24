@@ -313,12 +313,21 @@ The following were found in a security review and are fixed on this branch with 
 - Policy patterns are case-sensitive and cannot be bypassed by omitting a resource.
 - Every audit field is covered by the HMAC chain.
 - CORS uses an explicit origin allowlist without credentials.
+- Failed sign-ins are throttled per client and account (`AGENTFENCE_LOGIN_MAX_FAILURES`, default 5 per 15 minutes, returns 429).
+- Tool definitions are pinned. A tool whose description, schema, or risk changes after approval is hidden and refused until an administrator re-approves it with `POST /api/v1/tools/{name}/approve`. Unregistered tools are refused.
+
+Regression tests: `backend/tests/test_p0_regressions.py`, `test_login_throttle.py`, and `test_tool_pinning.py`. CI runs them on every push (`.github/workflows/ci.yml`).
 
 ## Roadmap
 
 - [x] Publish pinned backend requirements (`backend/requirements.txt`)
-- [ ] Add GitHub Actions to run the test suite on every push
-- [ ] Add automated integration tests
+- [x] Add GitHub Actions to run the test suite and frontend build on every push
+- [x] Throttle failed sign-ins
+- [x] Pin tool definitions and block changed tools until re-approved
+- [ ] Add automated integration tests (browser-level, against a running server)
+- [ ] Add human approval for high-risk tools
+- [ ] Support an external identity provider (OAuth 2.1 resource-server mode per the MCP authorization spec)
+- [ ] Shared rate-limit store for multi-process deployments
 - [ ] Integrate additional live MCP tool servers
 - [ ] Strengthen identity, secrets management, and policy administration
 - [ ] Publish demo screenshots and architecture documentation
