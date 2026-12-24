@@ -1,7 +1,7 @@
 """AgentFence Gateway Interceptor: Authorization Enforcement for MCP Tool Invocations
 """
 import uuid
-from typing import Dict, Any, Optional, Tuple
+from typing import Dict, Any, List, Optional, Tuple
 from sqlalchemy.orm import Session
 from app.core.security import security_engine
 from app.delegation.engine import delegation_engine
@@ -9,6 +9,20 @@ from app.policies.engine import policy_engine
 from app.audit.service import audit_service
 from app.mcp.upstream_mock import upstream_mcp_server
 from app.models.entities import MCPTool, ProtectedResource
+
+# The authorization action is decided by the gateway's tool registry, never by the caller's
+# arguments. Unknown tools default to "execute", which deny-by-default grants will not cover.
+TOOL_ACTIONS: Dict[str, str] = {
+    "read_document": "read",
+    "search_knowledge_base": "search",
+    "execute_analytics_query": "execute",
+    "export_tenant_report": "export",
+    "admin_override": "admin",
+}
+
+# Tools that return a list of resources rather than acting on one named resource. For these,
+# a delegation's resource restriction is applied to the results instead of to an argument.
+ENUMERATING_TOOLS = {"search_knowledge_base"}
 
 class GatewayInterceptor:
     def __init__(self):
@@ -32,14 +46,8 @@ class GatewayInterceptor:
         request_id = self.security.generate_id("req")
         corr_id = correlation_id or self.security.generate_id("corr")
         
-        # Tool requested action & resource identification
-        requested_action = "read"
-        if "action" in arguments:
-            requested_action = str(arguments["action"])
-        elif "query" in arguments or "query_type" in arguments:
-            requested_action = "execute"
-        elif "report_format" in arguments:
-            requested_action = "export"
+        # Authorization action comes from the tool registry, not from caller-supplied arguments.
+        requested_action = TOOL_ACTIONS.get(tool_name, "execute")
 
         resource_id = arguments.get("resource_id") or arguments.get("dataset_id")
 
@@ -128,12 +136,15 @@ class GatewayInterceptor:
                 expected_tool=tool_name,
                 expected_action=requested_action,
                 expected_resource=resource_id,
-                expected_audience=client_audience
+                expected_audience=client_audience,
+                expected_tenant_id=tenant_id
             )
 
             # Map error code to attack classification
             attack_class = None
-            if del_code == "REPLAY_ATTACK_DETECTED":
+            if del_code == "DELEGATION_TENANT_MISMATCH":
+                attack_class = "cross_tenant"
+            elif del_code == "REPLAY_ATTACK_DETECTED":
                 attack_class = "replay_attack"
             elif del_code == "DELEGATION_EXPIRED":
                 attack_class = "expired_delegation"
@@ -178,6 +189,46 @@ class GatewayInterceptor:
             delegation_payload = del_payload
             delegation_id = del_payload.get("del_id")
             parent_del_id = del_payload.get("pdel_id")
+
+        def deny(reason_code: str, message: str, attack_class: Optional[str]) -> Dict[str, Any]:
+            self.audit.log_event(
+                db=db,
+                request_id=request_id,
+                correlation_id=corr_id,
+                tenant_id=tenant_id,
+                user_id=principal_id if principal_type == "user" else (delegation_payload.get("orig_uid") if delegation_payload else None),
+                agent_id=acting_agent_id,
+                parent_delegation_id=parent_del_id,
+                delegation_id=delegation_id,
+                mcp_tool_name=tool_name,
+                requested_action=requested_action,
+                resource_id=resource_id,
+                decision="DENY",
+                denial_reason=message,
+                attack_classification=attack_class,
+                execution_outcome="blocked"
+            )
+            return {
+                "authorized": False,
+                "decision": "DENY",
+                "reason_code": reason_code,
+                "message": message,
+                "correlation_id": corr_id,
+                "content": [{"type": "text", "text": f"AgentFence Policy Denied [{reason_code}]: {message}"}]
+            }
+
+        # Delegation resource restriction. Enumerating tools filter their results to the
+        # permitted resources; other tools must name a resource so the restriction can apply.
+        allowed_resources: Optional[List[str]] = None
+        if delegation_payload is not None:
+            restrictions = delegation_payload.get("resources") or []
+            if restrictions and "*" not in restrictions:
+                if tool_name in ENUMERATING_TOOLS:
+                    allowed_resources = list(restrictions)
+                elif not resource_id:
+                    return deny("RESOURCE_ACCESS_RESTRICTED",
+                                f"This delegation is limited to resources {restrictions}; the request must name one",
+                                "privilege_escalation")
 
         # -------------------------------------------------------------
         # STEP 3: Policy Decision Engine (RBAC + ABAC + Tenant Isolation)
@@ -231,6 +282,17 @@ class GatewayInterceptor:
                 "content": [{"type": "text", "text": f"AgentFence Policy Denied [{policy_decision.reason_code}]: {policy_decision.explanation}"}]
             }
 
+        # Agents never act on their own authority: every agent call needs a delegation.
+        if principal_type == "agent" and delegation_payload is None:
+            return deny("AUTHZ_DELEGATION_REQUIRED", "Agent principals must present a delegation credential", None)
+
+        # Single-use credentials are consumed only now, after every check has passed.
+        # The conditional UPDATE makes concurrent requests with the same token race safely.
+        if delegation_payload is not None and not self.delegation.consume_single_use(db, delegation_id):
+            return deny("REPLAY_ATTACK_DETECTED",
+                        f"Single-use delegation '{delegation_id}' has already been consumed",
+                        "replay_attack")
+
         # -------------------------------------------------------------
         # STEP 4: Forward to Upstream MCP Tool Execution (Only When Authorized)
         # -------------------------------------------------------------
@@ -238,7 +300,8 @@ class GatewayInterceptor:
             db=db,
             tool_name=tool_name,
             arguments=arguments,
-            tenant_id=tenant_id
+            tenant_id=tenant_id,
+            allowed_resources=allowed_resources
         )
 
         outcome = "success" if not execution_result.get("isError") else "error"

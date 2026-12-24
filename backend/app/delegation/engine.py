@@ -1,9 +1,11 @@
 """AgentFence Delegation Engine: Attenuation Verification, Depth Enforcement, and Chain Validation
 """
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Dict, Any, List, Optional, Tuple
+from sqlalchemy import update
 from sqlalchemy.orm import Session
+from app.core.config import settings
 from app.models.entities import DelegationGrant, Agent, User
 from app.core.security import security_engine
 
@@ -88,7 +90,7 @@ class DelegationEngine:
     ) -> Tuple[bool, Optional[DelegationGrant], str, str]:
         """Creates a signed delegation credential with strict attenuation checks."""
         now = datetime.now(timezone.utc)
-        requested_expires = now + (timedelta(minutes=duration_minutes) if 'timedelta' in globals() else __import__('datetime').timedelta(minutes=duration_minutes))
+        requested_expires = now + timedelta(minutes=duration_minutes)
         
         # Verify receiving agent exists in same tenant
         rcv_agent = db.query(Agent).filter(Agent.id == receiving_agent_id, Agent.tenant_id == tenant_id).first()
@@ -99,7 +101,7 @@ class DelegationEngine:
             return False, None, "AGENT_INACTIVE", f"Receiving agent '{receiving_agent_id}' is deactivated"
 
         current_depth = 1
-        max_depth = 3
+        max_depth = settings.MAX_DELEGATION_DEPTH
         original_user_id = delegating_agent_id
 
         # If child delegation, validate against parent
@@ -200,9 +202,12 @@ class DelegationEngine:
         expected_tool: str,
         expected_action: str,
         expected_resource: Optional[str] = None,
-        expected_audience: Optional[str] = None
+        expected_audience: Optional[str] = None,
+        expected_tenant_id: Optional[str] = None
     ) -> Tuple[bool, Optional[Dict[str, Any]], str, str]:
-        """Cryptographically verifies delegation token, attenuation chain, and scope."""
+        """Read-only verification of a delegation token: signature, binding, grant state,
+        scope, and parent chain. It does NOT consume single-use credentials; the gateway
+        calls consume_single_use() only after policy has allowed the request."""
         # 1. Cryptographic token verification
         valid, payload, msg = self.security.verify_delegation_credential(
             delegation_token,
@@ -218,12 +223,12 @@ class DelegationEngine:
             return False, None, "DELEGATION_TOKEN_INVALID", msg
 
         del_id = payload.get("del_id")
-        jti = payload.get("jti")
         token_tid = payload.get("tid")
         rcv_aid = payload.get("rcv_aid")
-        exp_timestamp = payload.get("exp", 0)
 
-        # 2. Check receiving agent matches
+        # 2. Bind the delegation to the caller's tenant and to the receiving agent
+        if expected_tenant_id and token_tid != expected_tenant_id:
+            return False, payload, "DELEGATION_TENANT_MISMATCH", f"Delegation belongs to tenant '{token_tid}', but the caller is in tenant '{expected_tenant_id}'"
         if rcv_aid != expected_agent_id:
             return False, payload, "AGENT_IDENTITY_MISMATCH", f"Delegation token issued to '{rcv_aid}', but presented by '{expected_agent_id}'"
 
@@ -239,18 +244,9 @@ class DelegationEngine:
         if grant.is_revoked:
             return False, payload, "DELEGATION_REVOKED", f"Delegation '{del_id}' was revoked by administrator"
 
-        # 4. Check Single-Use / Replay Protection
-        if grant.is_single_use:
-            if grant.is_consumed:
-                return False, payload, "REPLAY_ATTACK_DETECTED", f"Single-use delegation '{del_id}' has already been consumed"
-            
-            # Atomic in-memory check
-            replay_ok, replay_msg = self.security.check_and_consume_jti(jti, exp_timestamp)
-            if not replay_ok:
-                return False, payload, "REPLAY_ATTACK_DETECTED", replay_msg
-
-            grant.is_consumed = True
-            db.commit()
+        # 4. Fast-path check for already-consumed single-use credentials (no state change here)
+        if grant.is_single_use and grant.is_consumed:
+            return False, payload, "REPLAY_ATTACK_DETECTED", f"Single-use delegation '{del_id}' has already been consumed"
 
         # 5. Delegation Depth limit check
         if grant.current_depth > grant.max_depth:
@@ -287,5 +283,24 @@ class DelegationEngine:
             curr_pdel_id = parent.parent_delegation_id
 
         return True, payload, "DELEGATION_VALID", "Delegation credentials and hierarchy verified"
+
+    def consume_single_use(self, db: Session, delegation_id: str) -> bool:
+        """Atomically marks a single-use grant as consumed. Returns False if the grant is
+        missing or was already consumed by a concurrent request. Non-single-use grants are
+        not modified and always return True."""
+        grant = db.query(DelegationGrant).filter(DelegationGrant.delegation_id == delegation_id).first()
+        if grant is None:
+            return False
+        if not grant.is_single_use:
+            return True
+        result = db.execute(
+            update(DelegationGrant)
+            .where(DelegationGrant.delegation_id == delegation_id,
+                   DelegationGrant.is_single_use == True,
+                   DelegationGrant.is_consumed == False)
+            .values(is_consumed=True)
+        )
+        db.commit()
+        return result.rowcount == 1
 
 delegation_engine = DelegationEngine()

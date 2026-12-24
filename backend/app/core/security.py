@@ -17,8 +17,7 @@ class SecurityEngine:
         self.algorithm = algorithm
         self.issuer = settings.TOKEN_ISSUER
         self.default_audience = settings.DEFAULT_AUDIENCE
-        # In-memory atomic replay store (jti -> timestamp consumed)
-        self._consumed_jtis: Dict[str, float] = {}
+        # Single-use replay protection is enforced in the database (see DelegationEngine.consume_single_use).
 
     def generate_id(self, prefix: str = "") -> str:
         uid = uuid.uuid4().hex
@@ -168,20 +167,6 @@ class SecurityEngine:
             return False, None, "Delegation signature verification failed / tampered"
         except Exception as e:
             return False, None, f"Delegation token invalid: {str(e)}"
-
-    # --- Atomic Replay Tracking ---
-    def check_and_consume_jti(self, jti: str, exp_timestamp: float) -> Tuple[bool, str]:
-        now = time.time()
-        # Clean up expired items periodically
-        if len(self._consumed_jtis) > 1000:
-            self._consumed_jtis = {k: v for k, v in self._consumed_jtis.items() if v > now}
-
-        if jti in self._consumed_jtis:
-            return False, f"Replay attack detected: credential with jti '{jti}' was already consumed"
-
-        # Record consumption with expiration
-        self._consumed_jtis[jti] = exp_timestamp
-        return True, "Replay check passed"
 
     # --- Hash-Linked Tamper-Evident Audit Logging ---
     @staticmethod

@@ -1,15 +1,25 @@
 """AgentFence Upstream Sample MCP Server Implementation
 Executes approved tool calls for authorized agents.
 """
-from typing import Dict, Any
+from typing import Dict, Any, List, Optional
 from sqlalchemy.orm import Session
 from app.models.entities import ProtectedResource
 
 class UpstreamMCPServer:
     """Mock/Demonstration upstream MCP tool execution service."""
 
-    def execute_tool(self, db: Session, tool_name: str, arguments: Dict[str, Any], tenant_id: str) -> Dict[str, Any]:
-        """Executes a tool on behalf of an authorized agent."""
+    def execute_tool(
+        self,
+        db: Session,
+        tool_name: str,
+        arguments: Dict[str, Any],
+        tenant_id: str,
+        allowed_resources: Optional[List[str]] = None
+    ) -> Dict[str, Any]:
+        """Executes a tool on behalf of an authorized agent.
+
+        allowed_resources: when not None, the caller's delegation restricts which
+        resources the tool may return. Tools that enumerate resources must honour it."""
         if tool_name == "read_document":
             resource_id = arguments.get("resource_id")
             if not resource_id:
@@ -34,12 +44,14 @@ class UpstreamMCPServer:
             }
 
         elif tool_name == "search_knowledge_base":
-            query = arguments.get("query", "").lower()
-            limit = int(arguments.get("limit", 5))
+            query = str(arguments.get("query", "")).lower()
+            limit = max(1, min(int(arguments.get("limit", 5)), 50))
 
             docs = db.query(ProtectedResource).filter(ProtectedResource.tenant_id == tenant_id).all()
             matched = []
             for d in docs:
+                if allowed_resources is not None and d.id not in allowed_resources:
+                    continue  # outside the caller's delegation boundary: never listed
                 if query in d.name.lower() or query in d.content.lower():
                     matched.append({"id": d.id, "title": d.name, "sensitivity": d.sensitivity_level})
                 if len(matched) >= limit:
