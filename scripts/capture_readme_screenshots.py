@@ -6,6 +6,7 @@ Run from repository root:
     python scripts/capture_readme_screenshots.py
 """
 import argparse
+import os
 import re
 from pathlib import Path
 from playwright.sync_api import sync_playwright
@@ -28,6 +29,9 @@ END = "<!-- SCREENSHOTS_END -->"
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--url", default="http://127.0.0.1:8080/")
+    parser.add_argument("--username", default=os.environ.get("AGENTFENCE_DEMO_USER", "alpha_admin"))
+    parser.add_argument("--password", default=os.environ.get("AGENTFENCE_DEMO_PASSWORD", "Password123!"),
+                        help="Development seed password. Set AGENTFENCE_DEMO_PASSWORD for other data.")
     args = parser.parse_args()
     if not re.match(r"^http://(127\.0\.0\.1|localhost):\d+/?$", args.url):
         parser.error("Use only a local http://127.0.0.1:<port>/ address")
@@ -41,6 +45,10 @@ def main():
         page = browser.new_page(viewport={"width": 1440, "height": 900}, device_scale_factor=1)
         try:
             page.goto(args.url, wait_until="domcontentloaded", timeout=15000)
+            # The dashboard requires an administrator sign-in before it shows any data.
+            page.locator("input[autocomplete='username']").fill(args.username, timeout=10000)
+            page.locator("input[autocomplete='current-password']").fill(args.password)
+            page.get_by_role("button", name="Sign in").click()
             page.locator(".sidebar .nav-item").first.wait_for(timeout=10000)
             for title, slug in PAGES:
                 try:
