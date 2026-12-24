@@ -1,7 +1,6 @@
 """AgentFence Main Application Entrypoint: ASGI REST & MCP Gateway Server
 """
-import os
-import json
+from contextlib import asynccontextmanager
 from pathlib import Path
 from starlette.applications import Starlette
 from starlette.routing import Route, Mount
@@ -11,7 +10,6 @@ from starlette.responses import JSONResponse, HTMLResponse, FileResponse
 from starlette.staticfiles import StaticFiles
 
 from app.core.config import settings  # fails fast on public development keys outside debug mode
-from app.database.session import init_db
 from app.database.seed import seed_database
 from app.api import routes
 
@@ -107,6 +105,9 @@ api_routes = [
     Route("/api/v1/agents", routes.list_agents, methods=["GET"]),
     Route("/api/v1/tools", routes.list_tools, methods=["GET"]),
     Route("/api/v1/tools/{name}/approve", routes.approve_tool, methods=["POST"]),
+    Route("/api/v1/approvals", routes.list_approvals, methods=["GET"]),
+    Route("/api/v1/approvals/{id}/approve", routes.approve_approval, methods=["POST"]),
+    Route("/api/v1/approvals/{id}/deny", routes.deny_approval, methods=["POST"]),
     Route("/api/v1/delegations", routes.list_delegations, methods=["GET"]),
     Route("/api/v1/delegations", routes.create_delegation, methods=["POST"]),
     Route("/api/v1/delegations/revoke/{id}", routes.revoke_delegation, methods=["POST"]),
@@ -146,8 +147,6 @@ middleware = [
         allow_credentials=False
     )
 ]
-
-from contextlib import asynccontextmanager
 
 @asynccontextmanager
 async def lifespan(app):

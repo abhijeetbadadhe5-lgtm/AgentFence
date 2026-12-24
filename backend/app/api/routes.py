@@ -1,11 +1,12 @@
 """AgentFence REST API Router: Complete Endpoints for Security Gateway Operations
 """
 import json
-from typing import Dict, Any, Optional, List, Tuple
+from typing import Dict, Any, Optional, Tuple
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 from app.database.session import get_db
-from app.models.entities import Tenant, User, Agent, MCPTool, ProtectedResource, Policy, DelegationGrant, AuditEvent, AttackSimulationResult
+from app.models.entities import Tenant, User, Agent, MCPTool, Policy, DelegationGrant, AuditEvent, AttackSimulationResult, ApprovalRequest
+from app.gateway.approvals import approval_service
 from app.core.security import security_engine
 from app.core.config import settings
 from app.core.ratelimit import LoginThrottle
@@ -226,6 +227,48 @@ async def approve_tool(request: Request):
             return JSONResponse({"error": "Tool not found"}, status_code=404)
         tool.approved_fingerprint = tool.current_fingerprint()
         return JSONResponse({"name": tool.name, "approved": True, "fingerprint": tool.approved_fingerprint})
+
+# --- Human approvals for high-risk tools ---
+async def list_approvals(request: Request):
+    admin, err = require_tenant_admin(request)
+    if err: return err
+    status = request.query_params.get("status")
+    with get_db() as db:
+        query = db.query(ApprovalRequest).filter(ApprovalRequest.tenant_id == admin["tid"])
+        if status:
+            query = query.filter(ApprovalRequest.status == status)
+        rows = query.order_by(ApprovalRequest.requested_at.desc()).limit(200).all()
+        return JSONResponse([
+            {
+                "id": r.id,
+                "tool_name": r.tool_name,
+                "principal_id": r.principal_id,
+                "arguments_digest": r.arguments_digest,
+                "status": r.status,
+                "requested_at": r.requested_at.isoformat() if r.requested_at else None,
+                "expires_at": r.expires_at.isoformat() if r.expires_at else None,
+                "decided_by": r.decided_by,
+            }
+            for r in rows
+        ])
+
+async def _decide_approval(request: Request, approve: bool):
+    admin, err = require_tenant_admin(request)
+    if err: return err
+    approval_id = request.path_params["id"]
+    with get_db() as db:
+        req, error = approval_service.decide(db, approval_id, admin["tid"], admin["sub"], approve)
+        if error:
+            status_code = 404 if error == "Approval not found" else 409
+            return JSONResponse({"error": error}, status_code=status_code)
+        return JSONResponse({"id": req.id, "tool_name": req.tool_name, "status": req.status,
+                             "decided_by": req.decided_by})
+
+async def approve_approval(request: Request):
+    return await _decide_approval(request, approve=True)
+
+async def deny_approval(request: Request):
+    return await _decide_approval(request, approve=False)
 
 # 6. Delegation Management
 async def create_delegation(request: Request):
@@ -526,7 +569,8 @@ async def mcp_tool_call(request: Request):
             arguments=body.get("arguments", {}),
             identity_token=identity_token,
             delegation_token=delegation_token,
-            client_audience=body.get("audience")
+            client_audience=body.get("audience"),
+            approval_id=request.headers.get("X-Approval-Id") or body.get("approval_id")
         )
         status_code = 200 if result.get("authorized") else 403
         return JSONResponse(result, status_code=status_code)
@@ -546,6 +590,7 @@ async def mcp_jsonrpc_endpoint(request: Request):
             db=db,
             request_data=body,
             identity_token=identity_token,
-            delegation_token=delegation_token
+            delegation_token=delegation_token,
+            approval_id=request.headers.get("X-Approval-Id")
         )
         return JSONResponse(response_rpc)

@@ -2,9 +2,9 @@
 """
 from datetime import datetime, timezone
 import json
-from typing import List, Optional
+from typing import List
 from sqlalchemy import (
-    Column, String, Integer, Boolean, DateTime, Text, ForeignKey, Index
+    Column, String, Integer, Boolean, DateTime, Text, ForeignKey
 )
 from sqlalchemy.orm import relationship
 from app.models.base import Base
@@ -221,3 +221,23 @@ class AttackSimulationResult(Base):
     checks_evaluated_json = Column(Text, default="[]", nullable=False)
     audit_event_id = Column(String(64), nullable=True)
     executed_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class ApprovalRequest(Base):
+    """A human decision required before a high-risk tool call may run.
+
+    The approval is bound to one tenant, tool, acting principal, and exact arguments (by digest).
+    It can be used once, and only after every other authorization check has passed."""
+    __tablename__ = "approval_requests"
+
+    id = Column(String(64), primary_key=True)
+    tenant_id = Column(String(64), nullable=False, index=True)
+    tool_name = Column(String(128), nullable=False, index=True)
+    principal_id = Column(String(128), nullable=False)
+    arguments_digest = Column(String(64), nullable=False)
+    status = Column(String(16), nullable=False, index=True)  # pending | approved | denied | used | expired
+    requested_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+    expires_at = Column(DateTime(timezone=True), nullable=False)
+    decided_at = Column(DateTime(timezone=True), nullable=True)
+    decided_by = Column(String(128), nullable=True)
+    used_at = Column(DateTime(timezone=True), nullable=True)

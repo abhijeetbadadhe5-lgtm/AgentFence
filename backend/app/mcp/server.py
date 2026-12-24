@@ -1,7 +1,6 @@
 """AgentFence MCP JSON-RPC 2.0 Protocol Handler
 Supports standard Model Context Protocol (MCP) version 2024-11-05.
 """
-import json
 from typing import Dict, Any, Optional
 from sqlalchemy.orm import Session
 from app.gateway.interceptor import gateway_interceptor
@@ -19,7 +18,8 @@ class MCPProtocolHandler:
         request_data: Dict[str, Any],
         identity_token: Optional[str] = None,
         delegation_token: Optional[str] = None,
-        client_audience: Optional[str] = None
+        client_audience: Optional[str] = None,
+        approval_id: Optional[str] = None
     ) -> Dict[str, Any]:
         """Processes a JSON-RPC 2.0 MCP request."""
         req_id = request_data.get("id")
@@ -93,7 +93,8 @@ class MCPProtocolHandler:
                 identity_token=identity_token,
                 delegation_token=delegation_token,
                 client_audience=client_audience,
-                correlation_id=params.get("correlation_id")
+                correlation_id=params.get("correlation_id"),
+                approval_id=params.get("approval_id") or approval_id
             )
 
             if not result.get("authorized"):

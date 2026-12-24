@@ -1,6 +1,5 @@
 """AgentFence Gateway Interceptor: Authorization Enforcement for MCP Tool Invocations
 """
-import uuid
 from typing import Dict, Any, List, Optional, Tuple
 from sqlalchemy.orm import Session
 from app.core.security import security_engine
@@ -8,7 +7,8 @@ from app.delegation.engine import delegation_engine
 from app.policies.engine import policy_engine
 from app.audit.service import audit_service
 from app.mcp.upstream_mock import upstream_mcp_server
-from app.models.entities import MCPTool, ProtectedResource
+from app.models.entities import MCPTool
+from app.gateway.approvals import approval_service, HIGH_RISK_LEVELS
 
 # The authorization action is decided by the gateway's tool registry, never by the caller's
 # arguments. Unknown tools default to "execute", which deny-by-default grants will not cover.
@@ -44,6 +44,7 @@ class GatewayInterceptor:
         self.policy = policy_engine
         self.audit = audit_service
         self.upstream = upstream_mcp_server
+        self.approvals = approval_service
 
     def process_tool_invocation(
         self,
@@ -53,12 +54,13 @@ class GatewayInterceptor:
         identity_token: Optional[str] = None,
         delegation_token: Optional[str] = None,
         client_audience: Optional[str] = None,
-        correlation_id: Optional[str] = None
+        correlation_id: Optional[str] = None,
+        approval_id: Optional[str] = None
     ) -> Dict[str, Any]:
         """Intercepts, authenticates, authorizes, and forwards MCP tool execution."""
         request_id = self.security.generate_id("req")
         corr_id = correlation_id or self.security.generate_id("corr")
-        
+
         # Authorization action comes from the tool registry, not from caller-supplied arguments.
         requested_action = TOOL_ACTIONS.get(tool_name, "execute")
 
@@ -331,12 +333,38 @@ class GatewayInterceptor:
         if principal_type == "agent" and delegation_payload is None:
             return deny("AUTHZ_DELEGATION_REQUIRED", "Agent principals must present a delegation credential", None)
 
+        # STEP 3b: Human approval for high-risk tools. This runs only after every policy and
+        # delegation check has passed, so a pending request is created only for calls that
+        # would otherwise be permitted, and an approval can never widen policy.
+        tool_record = db.query(MCPTool).filter(MCPTool.name == tool_name).first()
+        needs_approval = tool_record is not None and tool_record.risk_level in HIGH_RISK_LEVELS
+        if needs_approval and not approval_id:
+            pending = self.approvals.find_or_create_pending(
+                db, tenant_id, tool_name, acting_agent_id, arguments)
+            blocked = deny("APPROVAL_REQUIRED",
+                           f"Tool '{tool_name}' is {tool_record.risk_level}-risk. "
+                           f"An administrator must approve request '{pending.id}' before this call runs.",
+                           None)
+            blocked["approval_id"] = pending.id
+            return blocked
+        if needs_approval:
+            ok, reason = self.approvals.validate(db, approval_id, tenant_id, tool_name,
+                                                 acting_agent_id, arguments)
+            if not ok:
+                return deny("APPROVAL_INVALID", reason, None)
+
         # Single-use credentials are consumed only now, after every check has passed.
         # The conditional UPDATE makes concurrent requests with the same token race safely.
         if delegation_payload is not None and not self.delegation.consume_single_use(db, delegation_id):
             return deny("REPLAY_ATTACK_DETECTED",
                         f"Single-use delegation '{delegation_id}' has already been consumed",
                         "replay_attack")
+
+        # The approval is spent only after the credential is spent, so a failed check never uses it.
+        if needs_approval and not self.approvals.consume(db, approval_id):
+            return deny("APPROVAL_INVALID",
+                        f"Approval '{approval_id}' was already used by a concurrent request",
+                        "approval_replay")
 
         # -------------------------------------------------------------
         # STEP 4: Forward to Upstream MCP Tool Execution (Only When Authorized)
