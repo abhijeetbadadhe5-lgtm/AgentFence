@@ -310,7 +310,7 @@ To report a vulnerability, follow [SECURITY.md](SECURITY.md). Do not open a publ
 - [ ] External identity provider (OAuth 2.1 resource-server mode per the MCP authorization specification)
 - [ ] Asymmetric token signing and key rotation
 - [ ] Real upstream MCP transports in place of the in-process demonstration tools
-- [ ] Add a license
+- [x] Add a license (MIT)
 
 ## Contributing
 
@@ -318,7 +318,7 @@ Contributions are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) for setup, th
 
 ## License
 
-No license file is committed yet. Do not assume an open-source license until one is added.
+AgentFence is released under the [MIT License](LICENSE). Copyright (c) 2026 Abhijeet Badadhe.
 
 ## Author
 

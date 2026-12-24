@@ -63,4 +63,4 @@ Types in use: `fix`, `feat`, `test`, `docs`, `ci`, `chore`.
 
 ## Licensing
 
-The repository does not yet include a license. Please open an issue before adding substantial code, so the license question can be settled first.
+AgentFence is released under the [MIT License](LICENSE). By submitting a contribution, you agree that it is licensed under the same terms.
