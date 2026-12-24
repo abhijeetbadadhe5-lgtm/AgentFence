@@ -1,7 +1,7 @@
 """AgentFence REST API Router: Complete Endpoints for Security Gateway Operations
 """
 import json
-from typing import Dict, Any, Optional, List
+from typing import Dict, Any, Optional, List, Tuple
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 from app.database.session import get_db
@@ -22,6 +22,26 @@ def extract_auth_tokens(request: Request) -> Dict[str, Optional[str]]:
         identity_token = auth_header[7:].strip()
     delegation_token = request.headers.get("X-Delegation-Token")
     return {"identity_token": identity_token, "delegation_token": delegation_token}
+
+# --- Management-plane authorization ---
+# Management endpoints require a user identity token with the admin role. Results are
+# scoped to the admin's own tenant; requests naming another tenant are refused.
+def require_tenant_admin(request: Request) -> Tuple[Optional[Dict[str, Any]], Optional[JSONResponse]]:
+    token = extract_auth_tokens(request)["identity_token"]
+    if not token:
+        return None, JSONResponse({"error": "Authentication required"}, status_code=401)
+    valid, payload, msg = security_engine.verify_identity_token(token)
+    if not valid or not payload:
+        return None, JSONResponse({"error": msg}, status_code=401)
+    if payload.get("ptyp") != "user" or payload.get("role") != "admin":
+        return None, JSONResponse({"error": "Administrator role required"}, status_code=403)
+    return payload, None
+
+def requested_tenant_or_403(request: Request, admin_tenant: str) -> Tuple[Optional[str], Optional[JSONResponse]]:
+    requested = request.query_params.get("tenant_id")
+    if requested and requested != admin_tenant:
+        return None, JSONResponse({"error": "Access outside your tenant is not permitted"}, status_code=403)
+    return admin_tenant, None
 
 # 1. Health Endpoint
 async def health(request: Request):
@@ -94,8 +114,10 @@ async def login(request: Request):
 
 # 3. Tenant Management
 async def list_tenants(request: Request):
+    admin, err = require_tenant_admin(request)
+    if err: return err
     with get_db() as db:
-        tenants = db.query(Tenant).all()
+        tenants = db.query(Tenant).filter(Tenant.id == admin["tid"]).all()
         data = [
             {
                 "id": t.id,
@@ -113,7 +135,11 @@ async def list_tenants(request: Request):
         return JSONResponse(data)
 
 async def get_tenant_details(request: Request):
+    admin, err = require_tenant_admin(request)
+    if err: return err
     tenant_id = request.path_params["id"]
+    if tenant_id != admin["tid"]:
+        return JSONResponse({"error": "Tenant not found"}, status_code=404)
     with get_db() as db:
         tenant = db.query(Tenant).filter(Tenant.id == tenant_id).first()
         if not tenant:
@@ -132,12 +158,12 @@ async def get_tenant_details(request: Request):
 
 # 4. Agent Registry
 async def list_agents(request: Request):
-    tenant_filter = request.query_params.get("tenant_id")
+    admin, err = require_tenant_admin(request)
+    if err: return err
+    tenant_filter, err = requested_tenant_or_403(request, admin["tid"])
+    if err: return err
     with get_db() as db:
-        query = db.query(Agent)
-        if tenant_filter:
-            query = query.filter(Agent.tenant_id == tenant_filter)
-        agents = query.all()
+        agents = db.query(Agent).filter(Agent.tenant_id == tenant_filter).all()
         return JSONResponse([
             {
                 "id": a.id,
@@ -153,6 +179,8 @@ async def list_agents(request: Request):
 
 # 5. MCP Tool Registry
 async def list_tools(request: Request):
+    admin, err = require_tenant_admin(request)
+    if err: return err
     with get_db() as db:
         tools = db.query(MCPTool).all()
         return JSONResponse([
@@ -171,17 +199,23 @@ async def list_tools(request: Request):
 
 # 6. Delegation Management
 async def create_delegation(request: Request):
+    admin, err = require_tenant_admin(request)
+    if err: return err
     try:
         body = await request.json()
     except Exception:
         return JSONResponse({"error": "Invalid JSON"}, status_code=400)
+
+    tenant_id = body.get("tenant_id") or admin["tid"]
+    if tenant_id != admin["tid"]:
+        return JSONResponse({"error": "Access outside your tenant is not permitted"}, status_code=403)
 
     with get_db() as db:
         success, grant, code, msg = delegation_engine.create_delegation(
             db=db,
             delegating_agent_id=body.get("delegating_agent_id"),
             receiving_agent_id=body.get("receiving_agent_id"),
-            tenant_id=body.get("tenant_id"),
+            tenant_id=tenant_id,
             permitted_tools=body.get("permitted_tools", []),
             permitted_actions=body.get("permitted_actions", ["read"]),
             resource_restrictions=body.get("resource_restrictions", []),
@@ -213,12 +247,14 @@ async def create_delegation(request: Request):
         })
 
 async def list_delegations(request: Request):
-    tenant_filter = request.query_params.get("tenant_id")
+    admin, err = require_tenant_admin(request)
+    if err: return err
+    tenant_filter, err = requested_tenant_or_403(request, admin["tid"])
+    if err: return err
     with get_db() as db:
-        query = db.query(DelegationGrant)
-        if tenant_filter:
-            query = query.filter(DelegationGrant.tenant_id == tenant_filter)
-        grants = query.order_by(DelegationGrant.created_at.desc()).all()
+        grants = (db.query(DelegationGrant)
+                  .filter(DelegationGrant.tenant_id == tenant_filter)
+                  .order_by(DelegationGrant.created_at.desc()).all())
         return JSONResponse([
             {
                 "id": g.id,
@@ -243,9 +279,13 @@ async def list_delegations(request: Request):
         ])
 
 async def revoke_delegation(request: Request):
+    admin, err = require_tenant_admin(request)
+    if err: return err
     del_id = request.path_params["id"]
     with get_db() as db:
-        grant = db.query(DelegationGrant).filter(DelegationGrant.delegation_id == del_id).first()
+        grant = (db.query(DelegationGrant)
+                 .filter(DelegationGrant.delegation_id == del_id,
+                         DelegationGrant.tenant_id == admin["tid"]).first())
         if not grant:
             return JSONResponse({"error": "Delegation not found"}, status_code=404)
         grant.is_revoked = True
@@ -254,12 +294,14 @@ async def revoke_delegation(request: Request):
 
 # 7. Policy Management & Simulator
 async def list_policies(request: Request):
-    tenant_filter = request.query_params.get("tenant_id")
+    admin, err = require_tenant_admin(request)
+    if err: return err
+    tenant_filter, err = requested_tenant_or_403(request, admin["tid"])
+    if err: return err
     with get_db() as db:
-        query = db.query(Policy)
-        if tenant_filter:
-            query = query.filter(Policy.tenant_id == tenant_filter)
-        policies = query.order_by(Policy.priority.asc()).all()
+        policies = (db.query(Policy)
+                    .filter(Policy.tenant_id == tenant_filter)
+                    .order_by(Policy.priority.asc()).all())
         return JSONResponse([
             {
                 "id": p.id,
@@ -281,9 +323,12 @@ async def list_policies(request: Request):
         ])
 
 async def toggle_policy(request: Request):
+    admin, err = require_tenant_admin(request)
+    if err: return err
     pol_id = request.path_params["id"]
     with get_db() as db:
-        policy = db.query(Policy).filter(Policy.id == pol_id).first()
+        policy = (db.query(Policy)
+                  .filter(Policy.id == pol_id, Policy.tenant_id == admin["tid"]).first())
         if not policy:
             return JSONResponse({"error": "Policy not found"}, status_code=404)
         policy.is_active = not policy.is_active
@@ -291,10 +336,15 @@ async def toggle_policy(request: Request):
         return JSONResponse({"id": policy.id, "name": policy.name, "is_active": policy.is_active})
 
 async def simulate_policy(request: Request):
+    admin, err = require_tenant_admin(request)
+    if err: return err
     try:
         body = await request.json()
     except Exception:
         return JSONResponse({"error": "Invalid JSON"}, status_code=400)
+
+    if body.get("tenant_id", admin["tid"]) != admin["tid"]:
+        return JSONResponse({"error": "Access outside your tenant is not permitted"}, status_code=403)
 
     with get_db() as db:
         decision = policy_engine.evaluate(
@@ -303,7 +353,7 @@ async def simulate_policy(request: Request):
             principal_type=body.get("principal_type", "user"),
             principal_role=body.get("principal_role", "user"),
             acting_agent_id=body.get("acting_agent_id"),
-            tenant_id=body.get("tenant_id", "tenant_alpha"),
+            tenant_id=admin["tid"],
             tool_name=body.get("tool_name", "read_document"),
             requested_action=body.get("action", "read"),
             resource_id=body.get("resource_id"),
@@ -313,15 +363,19 @@ async def simulate_policy(request: Request):
 
 # 8. Live Audit Events & Chain Integrity
 async def list_audit_events(request: Request):
-    limit = int(request.query_params.get("limit", 100))
-    tenant_filter = request.query_params.get("tenant_id")
+    admin, err = require_tenant_admin(request)
+    if err: return err
+    tenant_filter, err = requested_tenant_or_403(request, admin["tid"])
+    if err: return err
+    try:
+        limit = max(1, min(int(request.query_params.get("limit", 100)), 500))
+    except ValueError:
+        return JSONResponse({"error": "limit must be an integer"}, status_code=400)
     tool_filter = request.query_params.get("tool")
     decision_filter = request.query_params.get("decision")
 
     with get_db() as db:
-        query = db.query(AuditEvent)
-        if tenant_filter:
-            query = query.filter(AuditEvent.tenant_id == tenant_filter)
+        query = db.query(AuditEvent).filter(AuditEvent.tenant_id == tenant_filter)
         if tool_filter:
             query = query.filter(AuditEvent.mcp_tool_name == tool_filter)
         if decision_filter:
@@ -353,6 +407,8 @@ async def list_audit_events(request: Request):
         ])
 
 async def verify_audit_integrity(request: Request):
+    admin, err = require_tenant_admin(request)
+    if err: return err
     with get_db() as db:
         valid, count, err = audit_service.verify_audit_chain_integrity(db)
         last_ev = db.query(AuditEvent).order_by(AuditEvent.seq.desc()).first()
@@ -366,12 +422,16 @@ async def verify_audit_integrity(request: Request):
 
 # 9. Security Metrics Overview
 async def get_security_metrics(request: Request):
+    admin, err = require_tenant_admin(request)
+    if err: return err
     with get_db() as db:
-        metrics = audit_service.get_security_metrics(db)
+        metrics = audit_service.get_security_metrics(db, tenant_id=admin["tid"])
         return JSONResponse(metrics)
 
 # 10. Attack Simulation Lab
 async def run_simulations(request: Request):
+    admin, err = require_tenant_admin(request)
+    if err: return err
     scenario_key = request.query_params.get("scenario")
     with get_db() as db:
         if scenario_key:
@@ -398,6 +458,8 @@ async def run_simulations(request: Request):
         return JSONResponse(results)
 
 async def list_simulation_results(request: Request):
+    admin, err = require_tenant_admin(request)
+    if err: return err
     with get_db() as db:
         sims = db.query(AttackSimulationResult).order_by(AttackSimulationResult.executed_at.desc()).limit(20).all()
         return JSONResponse([

@@ -126,43 +126,48 @@ class AuditService:
 
         return True, len(events), None
 
-    def get_security_metrics(self, db: Session) -> Dict[str, Any]:
-        """Computes live security metrics from the audit ledger."""
-        total_requests = db.query(AuditEvent).count()
-        allowed_requests = db.query(AuditEvent).filter(AuditEvent.decision == "ALLOW").count()
-        denied_requests = db.query(AuditEvent).filter(AuditEvent.decision == "DENY").count()
+    @staticmethod
+    def _scoped(db: Session, tenant_id: Optional[str]):
+        query = db.query(AuditEvent)
+        return query.filter(AuditEvent.tenant_id == tenant_id) if tenant_id else query
+
+    def get_security_metrics(self, db: Session, tenant_id: Optional[str] = None) -> Dict[str, Any]:
+        """Computes live security metrics from the audit ledger, optionally for one tenant."""
+        total_requests = self._scoped(db, tenant_id).count()
+        allowed_requests = self._scoped(db, tenant_id).filter(AuditEvent.decision == "ALLOW").count()
+        denied_requests = self._scoped(db, tenant_id).filter(AuditEvent.decision == "DENY").count()
 
         # Attack classifications
-        cross_tenant_attempts = db.query(AuditEvent).filter(
+        cross_tenant_attempts = self._scoped(db, tenant_id).filter(
             AuditEvent.denial_reason.ilike("%cross-tenant%") |
             (AuditEvent.attack_classification == "cross_tenant")
         ).count()
 
-        confused_deputy_attempts = db.query(AuditEvent).filter(
+        confused_deputy_attempts = self._scoped(db, tenant_id).filter(
             AuditEvent.denial_reason.ilike("%confused deputy%") |
             (AuditEvent.attack_classification == "confused_deputy")
         ).count()
 
-        escalation_attempts = db.query(AuditEvent).filter(
+        escalation_attempts = self._scoped(db, tenant_id).filter(
             AuditEvent.denial_reason.ilike("%escalation%") |
             (AuditEvent.attack_classification == "privilege_escalation")
         ).count()
 
-        replay_attempts = db.query(AuditEvent).filter(
+        replay_attempts = self._scoped(db, tenant_id).filter(
             AuditEvent.denial_reason.ilike("%replay%") |
             (AuditEvent.attack_classification == "replay_attack")
         ).count()
 
         # Tool invocations count
-        tool_counts = db.query(
-            AuditEvent.mcp_tool_name,
-            func.count(AuditEvent.id)
-        ).group_by(AuditEvent.mcp_tool_name).all()
+        tool_query = db.query(AuditEvent.mcp_tool_name, func.count(AuditEvent.id))
+        if tenant_id:
+            tool_query = tool_query.filter(AuditEvent.tenant_id == tenant_id)
+        tool_counts = tool_query.group_by(AuditEvent.mcp_tool_name).all()
 
         tool_distribution = [{"tool": t, "count": c} for t, c in tool_counts]
 
         # Recent 10 events
-        recent_events = db.query(AuditEvent).order_by(AuditEvent.seq.desc()).limit(10).all()
+        recent_events = self._scoped(db, tenant_id).order_by(AuditEvent.seq.desc()).limit(10).all()
 
         return {
             "total_requests": total_requests,
