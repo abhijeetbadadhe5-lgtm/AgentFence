@@ -11,6 +11,7 @@ export default function Sidebar({ activeTab, onSelectTab }: SidebarProps) {
     { id: 'overview', label: 'Overview', icon: 'fa-chart-line' },
     { id: 'audit', label: 'Live Audit Events', icon: 'fa-list-check' },
     { id: 'delegation', label: 'Delegation Explorer', icon: 'fa-diagram-project' },
+    { id: 'approvals', label: 'Approvals', icon: 'fa-user-check' },
     { id: 'policy', label: 'Policy Management', icon: 'fa-scale-balanced' },
     { id: 'registry', label: 'Agents & Tools', icon: 'fa-cubes-stacked' },
     { id: 'attack-lab', label: 'Attack Simulation Lab', icon: 'fa-flask-vial' },

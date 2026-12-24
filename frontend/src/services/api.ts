@@ -163,6 +163,17 @@ export interface AttackSimulationResult {
   audit_event_id?: string;
 }
 
+export interface ApprovalInfo {
+  id: string;
+  tool_name: string;
+  principal_id: string;
+  arguments_digest: string;
+  status: 'pending' | 'approved' | 'denied' | 'used' | 'expired';
+  requested_at: string | null;
+  expires_at: string | null;
+  decided_by: string | null;
+}
+
 export const api = {
   async login(username: string, password: string): Promise<{ access_token: string; role: string; tenant_id: string }> {
     const res = await authFetch(`${API_BASE}/api/v1/auth/login`, {
@@ -231,6 +242,18 @@ export const api = {
 
   async revokeDelegation(id: string): Promise<any> {
     const res = await authFetch(`${API_BASE}/api/v1/delegations/revoke/${id}`, { method: 'POST' });
+    return res.json();
+  },
+
+  async getApprovals(status?: string): Promise<ApprovalInfo[]> {
+    const url = status ? `${API_BASE}/api/v1/approvals?status=${status}` : `${API_BASE}/api/v1/approvals`;
+    const res = await authFetch(url);
+    return res.json();
+  },
+
+  async decideApproval(id: string, approve: boolean): Promise<any> {
+    const action = approve ? 'approve' : 'deny';
+    const res = await authFetch(`${API_BASE}/api/v1/approvals/${id}/${action}`, { method: 'POST' });
     return res.json();
   },
 

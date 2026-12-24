@@ -8,9 +8,10 @@ import PolicyManagementPage from './pages/PolicyManagementPage';
 import RegistryPage from './pages/RegistryPage';
 import AttackLabPage from './pages/AttackLabPage';
 import TenantManagementPage from './pages/TenantManagementPage';
+import ApprovalsPage from './pages/ApprovalsPage';
 import { api, hasSession } from './services/api';
 
-export type TabType = 'overview' | 'audit' | 'delegation' | 'policy' | 'registry' | 'attack-lab' | 'tenants';
+export type TabType = 'overview' | 'audit' | 'delegation' | 'approvals' | 'policy' | 'registry' | 'attack-lab' | 'tenants';
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<TabType>('overview');
@@ -51,6 +52,7 @@ export default function App() {
           {activeTab === 'overview' && <OverviewPage onNavigate={setActiveTab} />}
           {activeTab === 'audit' && <AuditEventsPage />}
           {activeTab === 'delegation' && <DelegationExplorerPage />}
+          {activeTab === 'approvals' && <ApprovalsPage />}
           {activeTab === 'policy' && <PolicyManagementPage />}
           {activeTab === 'registry' && <RegistryPage />}
           {activeTab === 'attack-lab' && <AttackLabPage />}
