@@ -13,7 +13,7 @@ class Settings:
     PROJECT_NAME: str = "AgentFence"
     VERSION: str = "1.0.0"
     DESCRIPTION: str = "Delegation-Aware AI Agent Security Gateway for Model Context Protocol (MCP)"
-    
+
     # Server Binding
     HOST: str = os.getenv("AGENTFENCE_HOST", "127.0.0.1")
     PORT: int = int(os.getenv("AGENTFENCE_PORT", "8080"))
@@ -40,10 +40,10 @@ class Settings:
     LOGIN_MAX_FAILURES: int = int(os.getenv("AGENTFENCE_LOGIN_MAX_FAILURES", "5"))
     LOGIN_WINDOW_SECONDS: int = int(os.getenv("AGENTFENCE_LOGIN_WINDOW_SECONDS", "900"))
     MAX_DELEGATION_DEPTH: int = int(os.getenv("AGENTFENCE_MAX_DEPTH", "3"))
-    
+
     # Database
     DATABASE_URL: str = os.getenv("DATABASE_URL", f"sqlite:///{SQLITE_PATH.as_posix()}")
-    
+
     # Audit Integrity
     AUDIT_GENESIS_HASH: str = "0000000000000000000000000000000000000000000000000000000000000000"
 

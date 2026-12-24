@@ -24,7 +24,7 @@ class UpstreamMCPServer:
             resource_id = arguments.get("resource_id")
             if not resource_id:
                 return {"isError": True, "content": [{"type": "text", "text": "Missing 'resource_id' parameter"}]}
-            
+
             res = db.query(ProtectedResource).filter(
                 ProtectedResource.id == resource_id,
                 ProtectedResource.tenant_id == tenant_id

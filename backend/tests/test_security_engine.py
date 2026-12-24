@@ -2,21 +2,16 @@
 Covers all 15 core security testing requirements.
 """
 import pytest
-import json
-import time
-from datetime import datetime, timezone, timedelta
 from concurrent.futures import ThreadPoolExecutor
 from sqlalchemy.orm import Session
 
-from app.database.session import SessionLocal, init_db
+from app.database.session import SessionLocal
 from app.database.seed import seed_database
-from app.models.entities import Tenant, User, Agent, MCPTool, ProtectedResource, Policy, DelegationGrant, AuditEvent
+from app.models.entities import ProtectedResource, AuditEvent
 from app.core.security import security_engine
 from app.delegation.engine import delegation_engine
-from app.policies.engine import policy_engine
 from app.gateway.interceptor import gateway_interceptor
 from app.audit.service import audit_service
-from app.mcp.server import mcp_protocol_handler
 
 @pytest.fixture(scope="session", autouse=True)
 def setup_test_database():
@@ -276,7 +271,7 @@ def test_replay_protection_concurrent(db: Session):
 
     allowed_count = sum(1 for r in results if r.get("decision") == "ALLOW")
     denied_count = sum(1 for r in results if r.get("decision") == "DENY" and "REPLAY" in r.get("reason_code", ""))
-    
+
     assert allowed_count == 1, f"Expected exactly 1 request to succeed, got {allowed_count}"
     assert denied_count == 4, f"Expected 4 requests to be blocked by replay protection, got {denied_count}"
 

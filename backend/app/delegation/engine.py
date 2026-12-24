@@ -6,7 +6,7 @@ from typing import Dict, Any, List, Optional, Tuple
 from sqlalchemy import update
 from sqlalchemy.orm import Session
 from app.core.config import settings
-from app.models.entities import DelegationGrant, Agent, User
+from app.models.entities import DelegationGrant, Agent
 from app.core.security import security_engine
 
 class AttenuationViolationError(Exception):
@@ -91,7 +91,7 @@ class DelegationEngine:
         """Creates a signed delegation credential with strict attenuation checks."""
         now = datetime.now(timezone.utc)
         requested_expires = now + timedelta(minutes=duration_minutes)
-        
+
         # Verify receiving agent exists in same tenant
         rcv_agent = db.query(Agent).filter(Agent.id == receiving_agent_id, Agent.tenant_id == tenant_id).first()
         if not rcv_agent:

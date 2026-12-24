@@ -4,7 +4,6 @@ import hashlib
 import hmac
 import json
 import os
-import time
 import uuid
 from datetime import datetime, timezone, timedelta
 from typing import Dict, Any, Optional, Tuple, List
@@ -87,7 +86,7 @@ class SecurityEngine:
         except jwt.ExpiredSignatureError:
             return False, None, "Identity token expired"
         except jwt.InvalidAudienceError:
-            return False, None, f"Audience mismatch for identity token"
+            return False, None, "Audience mismatch for identity token"
         except jwt.InvalidIssuerError:
             return False, None, "Invalid token issuer"
         except jwt.InvalidSignatureError:

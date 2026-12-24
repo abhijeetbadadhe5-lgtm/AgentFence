@@ -2,7 +2,7 @@
 """
 from fnmatch import fnmatchcase  # case-sensitive on every platform (fnmatch() folds case on Windows)
 from dataclasses import dataclass, asdict
-from typing import Optional, Dict, Any, List
+from typing import Optional, Dict, Any
 from sqlalchemy.orm import Session
 from app.models.entities import Policy, ProtectedResource
 

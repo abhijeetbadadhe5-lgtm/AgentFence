@@ -1,0 +1,9 @@
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+[tool.ruff.lint]
+# E501 (line length) is not enforced. E701 (one-line guard clauses) and E712 (SQLAlchemy
+# `== True` filters) are deliberate in this codebase.
+select = ["E", "F", "W"]
+ignore = ["E501", "E701", "E712"]

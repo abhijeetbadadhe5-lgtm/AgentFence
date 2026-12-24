@@ -151,7 +151,7 @@ class AttackSimulationLab:
         """An agent attempts to delegate write permissions when parent delegation grants read-only access."""
         # Parent grant has tools: read_document only
         parent_del_id = "del_alpha_child_002" # Has only read_document
-        
+
         # Sub-agent attempts to create child delegation with escalated tool: admin_override
         success, grant, code, msg = self.delegation.create_delegation(
             db=db,
@@ -432,7 +432,7 @@ class AttackSimulationLab:
             current_depth=1
         )
         _, payload_root, _ = self.security.verify_delegation_credential(root_token)
-        
+
         from app.models.entities import DelegationGrant
         grant_root = DelegationGrant(
             id=self.security.generate_id("grant"),

@@ -8,8 +8,8 @@ permissions:
   contents: read
 
 jobs:
-  backend-tests:
-    name: Backend tests
+  backend:
+    name: Backend lint and tests
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -21,10 +21,12 @@ jobs:
           python-version: "3.12"
       - name: Install pinned dependencies
         run: python -m pip install -r requirements.txt -r requirements-dev.txt
-      - name: Run security regression suite
-        run: python -m pytest tests -v
+      - name: Lint
+        run: python -m ruff check app tests
+      - name: Unit, regression, and approval tests
+        run: python -m pytest tests -v --ignore=tests/e2e
 
-  frontend-build:
+  frontend:
     name: Frontend type-check and build
     runs-on: ubuntu-latest
     defaults:
@@ -41,3 +43,44 @@ jobs:
         run: npm ci
       - name: Type-check and build
         run: npm run build
+
+  browser:
+    name: Browser end-to-end tests
+    needs: [backend, frontend]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Build the dashboard
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+      - name: Install backend dependencies and browser
+        working-directory: backend
+        run: |
+          python -m pip install -r requirements.txt -r requirements-dev.txt
+          python -m playwright install --with-deps chromium
+      - name: Start the gateway
+        working-directory: backend
+        env:
+          AGENTFENCE_DEBUG: "true"
+        run: |
+          nohup python -m uvicorn app.main:app --host 127.0.0.1 --port 8080 > gateway.log 2>&1 &
+          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8080/api/v1/health && break; sleep 1; done
+      - name: Run browser tests
+        working-directory: backend
+        env:
+          E2E_BASE_URL: "http://127.0.0.1:8080"
+        run: python -m pytest tests/e2e -v
+      - name: Show gateway log on failure
+        if: failure()
+        working-directory: backend
+        run: cat gateway.log

@@ -2,9 +2,9 @@
 """
 import threading
 from datetime import datetime, timezone
-from typing import Dict, Any, List, Optional, Tuple
+from typing import Dict, Any, Optional, Tuple
 from sqlalchemy.orm import Session
-from sqlalchemy import desc, func
+from sqlalchemy import func
 from app.models.entities import AuditEvent
 from app.core.config import settings
 from app.core.security import security_engine
