@@ -256,6 +256,9 @@ def seed_database(force: bool = False):
                 created_at=now
             ),
         ]
+        for tool in mcp_tools:
+            # The seeded definitions are the initially approved ones.
+            tool.approved_fingerprint = tool.current_fingerprint()
         db.add_all(mcp_tools)
         db.flush()
 

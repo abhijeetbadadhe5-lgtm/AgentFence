@@ -106,6 +106,7 @@ api_routes = [
     Route("/api/v1/tenants/{id}", routes.get_tenant_details, methods=["GET"]),
     Route("/api/v1/agents", routes.list_agents, methods=["GET"]),
     Route("/api/v1/tools", routes.list_tools, methods=["GET"]),
+    Route("/api/v1/tools/{name}/approve", routes.approve_tool, methods=["POST"]),
     Route("/api/v1/delegations", routes.list_delegations, methods=["GET"]),
     Route("/api/v1/delegations", routes.create_delegation, methods=["POST"]),
     Route("/api/v1/delegations/revoke/{id}", routes.revoke_delegation, methods=["POST"]),

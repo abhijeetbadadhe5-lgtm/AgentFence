@@ -208,10 +208,24 @@ async def list_tools(request: Request):
                 "required_scopes": t.get_required_scopes(),
                 "risk_level": t.risk_level,
                 "upstream_endpoint": t.upstream_endpoint,
-                "is_enabled": t.is_enabled
+                "is_enabled": t.is_enabled,
+                "approved": t.is_approved(),
+                "fingerprint": t.current_fingerprint()
             }
             for t in tools
         ])
+
+async def approve_tool(request: Request):
+    """Records the tool's current definition as approved. Callers can use the tool only after this."""
+    admin, err = require_tenant_admin(request)
+    if err: return err
+    name = request.path_params["name"]
+    with get_db() as db:
+        tool = db.query(MCPTool).filter(MCPTool.name == name).first()
+        if not tool:
+            return JSONResponse({"error": "Tool not found"}, status_code=404)
+        tool.approved_fingerprint = tool.current_fingerprint()
+        return JSONResponse({"name": tool.name, "approved": True, "fingerprint": tool.approved_fingerprint})
 
 # 6. Delegation Management
 async def create_delegation(request: Request):

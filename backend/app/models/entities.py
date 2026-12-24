@@ -67,6 +67,10 @@ class MCPTool(Base):
     risk_level = Column(String(32), default="medium", nullable=False) # low | medium | high | critical
     upstream_endpoint = Column(String(256), nullable=False)
     is_enabled = Column(Boolean, default=True, nullable=False)
+    # SHA-256 of the definition an administrator last approved. A tool whose current definition
+    # differs (for example a changed description, which can carry injected instructions) is not
+    # advertised and cannot be called until it is re-approved.
+    approved_fingerprint = Column(String(64), nullable=True)
     created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
 
     def get_parameters_schema(self):
@@ -80,6 +84,22 @@ class MCPTool(Base):
             return json.loads(self.required_scopes_json)
         except Exception:
             return []
+
+    def current_fingerprint(self) -> str:
+        """Hash of everything an agent relies on when deciding to call this tool."""
+        import hashlib
+        definition = {
+            "name": self.name,
+            "description": self.description,
+            "parameters_schema": self.get_parameters_schema(),
+            "risk_level": self.risk_level or "medium",  # column default, applied at insert
+            "upstream_endpoint": self.upstream_endpoint,
+        }
+        canonical = json.dumps(definition, sort_keys=True, separators=(",", ":"))
+        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+    def is_approved(self) -> bool:
+        return self.approved_fingerprint is not None and self.approved_fingerprint == self.current_fingerprint()
 
 class DelegationGrant(Base):
     __tablename__ = "delegation_grants"

@@ -25,6 +25,19 @@ TOOL_ACTIONS: Dict[str, str] = {
 ENUMERATING_TOOLS = {"search_knowledge_base"}
 
 class GatewayInterceptor:
+    @staticmethod
+    def _check_tool_registry(db: Session, tool_name: str) -> Tuple[Optional[str], Optional[str]]:
+        tool = db.query(MCPTool).filter(MCPTool.name == tool_name).first()
+        if tool is None:
+            return "TOOL_NOT_REGISTERED", f"Tool '{tool_name}' is not in the registry"
+        if not tool.is_enabled:
+            return "TOOL_DISABLED", f"Tool '{tool_name}' is disabled"
+        if not tool.is_approved():
+            return ("TOOL_DEFINITION_UNAPPROVED",
+                    f"Tool '{tool_name}' has a definition that was never approved or has changed since approval; "
+                    "an administrator must re-approve it")
+        return None, None
+
     def __init__(self):
         self.security = security_engine
         self.delegation = delegation_engine
@@ -120,6 +133,38 @@ class GatewayInterceptor:
         principal_type = id_payload.get("ptyp", "user")
         principal_role = id_payload.get("role", "user")
         acting_agent_id = id_payload.get("aid") or principal_id
+
+        # -------------------------------------------------------------
+        # STEP 1b: Tool registry gate. The tool must exist, be enabled, and match the definition
+        # an administrator approved. Changed definitions (rug pulls, injected descriptions) stop here.
+        # -------------------------------------------------------------
+        registry_code, registry_msg = self._check_tool_registry(db, tool_name)
+        if registry_code:
+            self.audit.log_event(
+                db=db,
+                request_id=request_id,
+                correlation_id=corr_id,
+                tenant_id=tenant_id,
+                user_id=principal_id if principal_type == "user" else None,
+                agent_id=acting_agent_id,
+                parent_delegation_id=None,
+                delegation_id=None,
+                mcp_tool_name=tool_name,
+                requested_action=requested_action,
+                resource_id=resource_id,
+                decision="DENY",
+                denial_reason=registry_msg,
+                attack_classification="tool_definition_changed" if registry_code == "TOOL_DEFINITION_UNAPPROVED" else None,
+                execution_outcome="blocked"
+            )
+            return {
+                "authorized": False,
+                "decision": "DENY",
+                "reason_code": registry_code,
+                "message": registry_msg,
+                "correlation_id": corr_id,
+                "content": [{"type": "text", "text": f"AgentFence Tool Denied [{registry_code}]: {registry_msg}"}]
+            }
 
         # -------------------------------------------------------------
         # STEP 2: Delegation Verification (if delegation token provided or agent)

@@ -55,6 +55,8 @@ class MCPProtocolHandler:
             tools = db.query(MCPTool).filter(MCPTool.is_enabled == True).all()
             tools_list = []
             for t in tools:
+                if not t.is_approved():
+                    continue  # never advertise a definition an administrator has not approved
                 tools_list.append({
                     "name": t.name,
                     "description": t.description,
