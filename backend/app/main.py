@@ -10,7 +10,7 @@ from starlette.middleware.cors import CORSMiddleware
 from starlette.responses import JSONResponse, HTMLResponse, FileResponse
 from starlette.staticfiles import StaticFiles
 
-from app.core.config import settings
+from app.core.config import settings  # fails fast on public development keys outside debug mode
 from app.database.session import init_db
 from app.database.seed import seed_database
 from app.api import routes
@@ -137,10 +137,12 @@ api_routes.append(Route("/", serve_spa, methods=["GET"]))
 middleware = [
     Middleware(
         CORSMiddleware,
-        allow_origins=["*"],
-        allow_methods=["*"],
-        allow_headers=["*"],
-        allow_credentials=True
+        # Explicit origin allowlist. Clients authenticate with Bearer headers, not cookies,
+        # so credentials are not needed and are not allowed.
+        allow_origins=settings.CORS_ORIGINS,
+        allow_methods=["GET", "POST", "OPTIONS"],
+        allow_headers=["Authorization", "Content-Type", "X-Delegation-Token", "X-Identity-Token"],
+        allow_credentials=False
     )
 ]
 

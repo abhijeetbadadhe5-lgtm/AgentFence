@@ -17,10 +17,21 @@ class Settings:
     # Server Binding
     HOST: str = os.getenv("AGENTFENCE_HOST", "127.0.0.1")
     PORT: int = int(os.getenv("AGENTFENCE_PORT", "8080"))
-    DEBUG: bool = os.getenv("AGENTFENCE_DEBUG", "True").lower() == "true"
-    
+    # Debug is OFF unless explicitly enabled. Debug mode also permits the built-in development keys.
+    DEBUG: bool = os.getenv("AGENTFENCE_DEBUG", "False").lower() == "true"
+
     # Security & Cryptography
-    SECRET_KEY: str = os.getenv("AGENTFENCE_SECRET_KEY", "agentfence-dev-secret-key-32bytes-min-change-in-prod-xyz123")
+    # The development keys below are public (they are in this repository). They are only accepted
+    # when AGENTFENCE_DEBUG=true. Any other deployment must set its own keys.
+    DEV_SECRET_KEY: str = "agentfence-dev-secret-key-32bytes-min-change-in-prod-xyz123"
+    DEV_AUDIT_KEY: str = "agentfence-dev-audit-key-change-in-prod"
+    SECRET_KEY: str = os.getenv("AGENTFENCE_SECRET_KEY", DEV_SECRET_KEY)
+    AUDIT_HMAC_KEY: str = os.getenv("AGENTFENCE_AUDIT_KEY", DEV_AUDIT_KEY)
+    CORS_ORIGINS: list = [
+        o.strip() for o in os.getenv(
+            "AGENTFENCE_CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173"
+        ).split(",") if o.strip()
+    ]
     ALGORITHM: str = os.getenv("AGENTFENCE_ALGORITHM", "HS256")
     TOKEN_ISSUER: str = os.getenv("AGENTFENCE_ISSUER", "https://auth.agentfence.internal")
     DEFAULT_AUDIENCE: str = os.getenv("AGENTFENCE_AUDIENCE", "agentfence-gateway-v1")
@@ -43,3 +54,12 @@ class Settings:
     AUDIT_GENESIS_HASH: str = "0000000000000000000000000000000000000000000000000000000000000000"
 
 settings = Settings()
+
+if not settings.DEBUG:
+    if settings.SECRET_KEY == Settings.DEV_SECRET_KEY or settings.AUDIT_HMAC_KEY == Settings.DEV_AUDIT_KEY:
+        raise RuntimeError(
+            "Refusing to start with the public development keys. Set AGENTFENCE_SECRET_KEY and "
+            "AGENTFENCE_AUDIT_KEY, or set AGENTFENCE_DEBUG=true for local development only."
+        )
+    if len(settings.SECRET_KEY) < 32 or len(settings.AUDIT_HMAC_KEY) < 32:
+        raise RuntimeError("AGENTFENCE_SECRET_KEY and AGENTFENCE_AUDIT_KEY must be at least 32 characters.")
