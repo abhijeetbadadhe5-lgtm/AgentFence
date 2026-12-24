@@ -17,6 +17,7 @@ PAGES = [
     ("Overview", "overview"),
     ("Live Audit Events", "audit-events"),
     ("Delegation Explorer", "delegations"),
+    ("Approvals", "approvals"),
     ("Policy Management", "policies"),
     ("Agents & Tools", "agents-and-tools"),
     ("Attack Simulation Lab", "attack-lab"),

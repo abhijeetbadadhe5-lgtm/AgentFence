@@ -44,7 +44,7 @@ The project is a **research prototype** for studying confused-deputy attacks, pr
 ## Screenshots
 
 <!-- SCREENSHOTS_START -->
-> Captured from the locally running demo before sign-in was added. Recapture with `scripts/capture_readme_screenshots.py` (see below). Review images for private information before committing.
+> Captured from the locally running AgentFence demo. Review images for private information before committing.
 
 ### Overview
 
@@ -57,6 +57,10 @@ The project is a **research prototype** for studying confused-deputy attacks, pr
 ### Delegation Explorer
 
 ![AgentFence — Delegation Explorer](docs/screenshots/delegations.png)
+
+### Approvals
+
+![AgentFence — Approvals](docs/screenshots/approvals.png)
 
 ### Policy Management
 
