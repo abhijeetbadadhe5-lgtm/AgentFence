@@ -1,44 +1,49 @@
 <div align="center">
 
 # 🛡️ AgentFence
-### Delegation-Aware AI Agent Security Gateway
+### Delegation-Aware Security Gateway for AI Agents and MCP Tools
 
 **Authenticate agents • Enforce least privilege • Validate delegation • Audit every decision**
 
-![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)
+![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
 ![Starlette](https://img.shields.io/badge/Backend-Starlette-20232A)
 ![React](https://img.shields.io/badge/Frontend-React%20%2B%20TypeScript-149ECA?logo=react&logoColor=white)
-![MCP](https://img.shields.io/badge/Protocol-MCP-6F42C1)
+![MCP](https://img.shields.io/badge/Protocol-MCP%202024--11--05-6F42C1)
 ![Status](https://img.shields.io/badge/Status-Research%20Prototype-orange)
 
-[Overview](#overview) · [Features](#key-features) · [Screenshots](#screenshots) · [Architecture](#architecture) · [Setup](#getting-started) · [API](#api-reference) · [Attack Lab](#attack-simulation-lab)
+[Overview](#overview) · [Features](#features) · [Quick start](#quick-start) · [Architecture](docs/ARCHITECTURE.md) · [API](#api-reference) · [Attack lab](#attack-simulation-lab) · [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md)
 
 </div>
 
+---
+
 ## Overview
 
-**AgentFence** is a cybersecurity research prototype that evaluates the authority behind AI-agent tool requests. Its MCP-oriented gateway checks identity, tenant boundaries, RBAC/ABAC policies, and scoped delegation credentials before processing protected tool invocations.
+AI agents increasingly call tools on behalf of users. A tool call can read confidential data, change records, or act across organizational boundaries, so the question is not only *who is the agent?* but *what authority does this specific call carry?*
 
-The project explores **confused-deputy attacks**, **privilege escalation**, **cross-tenant access**, abuse of delegation chains, and the need for transparent security decisions. It is intended for experimentation, learning, and portfolio demonstration—not production deployment without further hardening.
+AgentFence is a gateway that sits between agents and MCP tools. Every call must pass five checks, in order: the caller's identity, the tool registry, the delegation credential that grants the call, the tenant and policy rules, and single-use consumption. Each decision, allow or deny, is recorded in a hash-chained audit ledger.
 
-## Key Features
+The project is a **research prototype** for studying confused-deputy attacks, privilege escalation, cross-tenant access, and delegation-chain abuse. It is not certified, has not been audited, and should not be deployed as-is. See [SECURITY.md](SECURITY.md) for scope and hardening guidance.
 
-| Capability | What AgentFence provides |
+## Features
+
+| Capability | What it does |
 |---|---|
-| 🔑 JWT authentication | Development/demo identity verification |
-| 🔐 RBAC + ABAC | Role- and attribute-based authorization decisions |
-| 🔗 Delegation validation | Scoped credentials and delegation-chain restrictions |
-| 🏢 Tenant isolation | Tenant-aware request enforcement |
-| 🧱 MCP gateway | Protected REST and JSON-RPC tool entry points |
-| 🚫 Revocation & replay checks | Delegation validity and reuse controls |
-| 🧾 Audit trail | Hash-linked security events with an integrity-check endpoint |
-| 🧪 Attack lab | Ten predefined adversarial simulation scenarios |
-| 📊 React dashboard | Tenant, agent, policy, delegation, audit and simulation views |
+| 🔑 **Identity** | Users sign in with a password; agents sign in with a client secret. Both are stored with PBKDF2-SHA256. Identity tokens are signed JWTs with issuer, audience, and expiry checks. |
+| 🔗 **Scoped delegation** | An agent can act for a user only through a signed delegation credential. Child delegations can only narrow their parent's tools, actions, resources, and expiry. Chains are depth-limited and tenant-bound. |
+| ⚛️ **Single-use credentials** | A single-use grant is consumed atomically, only after every other check passes, so a rejected request never burns it. |
+| 📋 **Policy engine** | RBAC and ABAC rules per tenant, ordered by priority. Explicit DENY always wins, and the default is deny. Patterns are case-sensitive. |
+| 🧰 **Tool registry and pinning** | Tools must be registered and enabled. A tool whose definition changes after approval is hidden and refused until an administrator re-approves it. |
+| 🏢 **Tenant isolation** | Identities, delegations, resources, and policies are tenant-bound. Management APIs only return the caller's own tenant. |
+| 🧾 **Tamper-evident audit** | Every field of every decision is covered by an HMAC chain keyed outside the database. A verification endpoint checks the whole chain. |
+| 🚦 **Login throttling** | Failed sign-ins are limited per client and account. |
+| 🧪 **Attack lab** | Ten adversarial scenarios run against the live engine and record expected versus actual outcomes. |
+| 📊 **Dashboard** | React and TypeScript admin console: overview, live audit, delegation explorer, policies, agents and tools, attack lab, and tenants. |
 
 ## Screenshots
 
 <!-- SCREENSHOTS_START -->
-> Captured from the locally running AgentFence demo. Review images for private information before committing.
+> Captured from the locally running demo before sign-in was added. Recapture with `scripts/capture_readme_screenshots.py` (see below). Review images for private information before committing.
 
 ### Overview
 
@@ -71,271 +76,253 @@ The project explores **confused-deputy attacks**, **privilege escalation**, **cr
 
 ## Architecture
 
-\`\`\`mermaid
-flowchart TD
-  Caller[User / AI Agent] --> Gateway[AgentFence Gateway]
-  Gateway --> Identity[JWT Identity Check]
-  Identity --> Delegation[Delegation Validation]
-  Delegation --> Policy[RBAC + ABAC / Tenant Policy]
-  Policy -->|Allow| Tool[MCP Tool / Upstream]
-  Policy -->|Deny| Reject[Rejected Request]
-  Gateway --> Audit[Hash-Linked Audit Trail]
-  Identity --> Audit
-  Delegation --> Audit
-  Policy --> Audit
-  Audit --> DB[(SQLite)]
-  Dashboard[React + TypeScript Dashboard] --> API[REST API]
-  API --> DB
-\`\`\`
+```mermaid
+flowchart LR
+    Admin["Administrator"] --> UI["React dashboard"]
+    UI -->|"REST, admin bearer token"| API
+    Agent["AI agent"] -->|"tool call, identity + delegation"| GW
+    subgraph GW_BOX ["AgentFence gateway"]
+        API["Management API"]
+        GW["Interceptor pipeline"]
+        GW --> DEL["Delegation engine"]
+        GW --> PDP["Policy engine"]
+        GW --> AUD["Audit ledger"]
+    end
+    GW --> Tool["Upstream MCP tool"]
+    API --> DB[("SQLite")]
+    DEL --> DB
+    PDP --> DB
+    AUD --> DB
+```
 
-**Authorization flow:** caller identity → delegation constraints → policy and tenant boundary → allow/deny → audit record.
+Each tool call passes these checks in order. The first failure ends the request, and every outcome is audited:
 
-## Technology Stack
+1. **Identity:** the bearer token is signed, unexpired, and addressed to the gateway.
+2. **Tool registry:** the tool is registered, enabled, and its definition matches the approved fingerprint.
+3. **Delegation:** the credential is bound to the caller's tenant and agent, is not revoked, and every ancestor in its chain is valid. Tool, action, and resource must fall within the grant.
+4. **Policy:** cross-tenant and confused-deputy checks run first, then the tenant's ordered policies. The default is deny.
+5. **Consumption and execution:** single-use grants are consumed atomically, then the upstream tool runs with the permitted resource list.
 
-| Layer | Technology |
-|---|---|
-| Backend | Python, Starlette, Uvicorn |
-| Frontend | React, TypeScript, Vite |
-| Identity | JWT |
-| Authorization | RBAC, ABAC, scoped delegation |
-| Persistence | SQLite / SQLAlchemy |
-| Protocol | MCP-oriented REST / JSON-RPC |
-| Auditing | Hash-linked security event history |
+The full design is in **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**. It covers the request lifecycle, the attenuation rules, the audit hash format, the data model, the threat model, and known limitations.
 
-## Repository Structure
-
-\`\`\`text
-AgentFence/
-├── backend/
-│   ├── app/
-│   │   ├── api/             # API endpoints
-│   │   ├── audit/           # Audit-chain integrity
-│   │   ├── core/            # Configuration and authentication
-│   │   ├── database/        # Session, seed data
-│   │   ├── delegation/      # Delegation logic
-│   │   ├── gateway/         # Tool request interceptor
-│   │   ├── mcp/             # MCP integration
-│   │   ├── models/          # Data entities
-│   │   ├── policies/        # Policy evaluation
-│   │   ├── simulations/     # Attack scenarios
-│   │   └── main.py
-│   └── tests/
-├── frontend/
-│   ├── src/components/
-│   ├── src/pages/
-│   ├── src/services/
-│   └── vite.config.ts
-├── scripts/
-│   ├── run_simulations.py
-│   └── capture_readme_screenshots.py
-└── README.md
-\`\`\`
-
-## Getting Started
+## Quick start
 
 ### Prerequisites
 
-- Python **3.10+**
-- Node.js **20+** with npm
+- Python **3.12** (the version CI uses)
+- Node.js **20+** and npm
 - Git
 
-### Clone
+### 1. Clone
 
-\`\`\`bash
+```bash
 git clone https://github.com/abhijeetbadadhe5-lgtm/AgentFence.git
 cd AgentFence
-\`\`\`
+```
 
-### Run backend
+### 2. Start the backend
 
-From the repository root:
-
-\`\`\`bash
+```powershell
 cd backend
 python -m venv .venv
-\`\`\`
-
-Activate the environment:
-
-**Windows PowerShell**
-\`\`\`powershell
 .\.venv\Scripts\Activate.ps1
-\`\`\`
-
-**Linux/macOS**
-\`\`\`bash
-source .venv/bin/activate
-\`\`\`
-
-Install the pinned dependencies (add the dev file to run the tests):
-
-\`\`\`bash
 python -m pip install -r requirements.txt -r requirements-dev.txt
-\`\`\`
-
-AgentFence refuses to start with its public development keys unless debug mode is on. For local development, enable debug mode and launch the server while in **backend/**:
-
-**Windows PowerShell**
-\`\`\`powershell
 $env:AGENTFENCE_DEBUG = "true"
 uvicorn app.main:app --host 127.0.0.1 --port 8080 --reload
-\`\`\`
+```
 
-**Linux/macOS**
-\`\`\`bash
-AGENTFENCE_DEBUG=true uvicorn app.main:app --host 127.0.0.1 --port 8080 --reload
-\`\`\`
+On Linux or macOS, activate with `source .venv/bin/activate` and set the variable with `export AGENTFENCE_DEBUG=true`.
 
-For any other deployment, set your own keys instead (both at least 32 characters) and leave debug mode off:
+AgentFence refuses to start with its public development keys unless `AGENTFENCE_DEBUG=true`. That flag is for local development only. For any other use, set your own keys as described in [Configuration](#configuration).
 
-\`\`\`bash
-export AGENTFENCE_SECRET_KEY="<random 32+ chars>"
-export AGENTFENCE_AUDIT_KEY="<different random 32+ chars>"
-\`\`\`
+### 3. Open the dashboard
 
-> **Upgrading from an earlier version?** Delete \`backend/data/agentfence.db\`. The schema gained a column, and the audit hash format changed, so the old database will not load correctly. The seed data is recreated on the next start.
+- Dashboard (after building the frontend, see step 4): http://127.0.0.1:8080/
+- API documentation: http://127.0.0.1:8080/docs
+- Health check: http://127.0.0.1:8080/api/v1/health
 
-- **Backend/API:** http://127.0.0.1:8080/
-- **Health:** http://127.0.0.1:8080/api/v1/health
-- **API reference:** http://127.0.0.1:8080/docs
+**Development accounts** (seeded on first start, local use only):
 
-**Development sign-in (seeded, local only):** the dashboard and management API use administrator accounts. For example, `alpha_admin` / `Password123!` for Tenant Alpha, or `beta_admin` / `Password123!` for Tenant Beta. Agents sign in with `agent_id` and `agent_secret`, for example `agent_alpha_primary` / `AgentSecret-Dev-123!`. Change these before any shared use.
-
-The backend root shows the React app **only if** a compiled \`frontend/dist/\` exists.
-
-### Run frontend (development)
-
-Open a second terminal from the repository root:
-
-\`\`\`bash
-cd frontend
-npm install
-npm run dev
-\`\`\`
-
-Visit **http://localhost:5173/**. The existing Vite configuration proxies \`/api\` and \`/mcp\` to the backend on **127.0.0.1:8080**.
-
-### Build frontend for port 8080
-
-\`\`\`bash
-cd frontend
-npm run build
-\`\`\`
-
-With \`frontend/dist/\` generated, Starlette serves the built web UI at **http://127.0.0.1:8080/**.
-
-## API Reference
-
-| Method | Route | Purpose |
+| Kind | Sign-in | Tenant |
 |---|---|---|
-| GET | \`/api/v1/health\` | Health check |
-| POST | \`/api/v1/auth/login\` | Development authentication |
-| GET | \`/api/v1/tenants\` | Tenant registry |
-| GET | \`/api/v1/agents\` | Agent registry |
-| GET | \`/api/v1/tools\` | Tool registry |
-| GET / POST | \`/api/v1/delegations\` | List / create delegation grants |
-| POST | \`/api/v1/delegations/revoke/{id}\` | Revoke delegation |
-| GET | \`/api/v1/policies\` | View policies |
-| POST | \`/api/v1/policies/simulate\` | Test authorization decisions |
-| GET | \`/api/v1/audit/events\` | Audit events |
-| GET | \`/api/v1/audit/verify\` | Verify hash chain |
-| GET | \`/api/v1/metrics/overview\` | Dashboard metrics |
-| POST | \`/api/v1/simulations/run\` | Run predefined attack scenarios |
-| GET | \`/api/v1/simulations/results\` | View simulation results |
-| POST | \`/mcp/v1/call\` | Protected tool call |
-| POST | \`/mcp/v1/jsonrpc\` | MCP JSON-RPC handler |
+| Administrator | `alpha_admin` / `Password123!` | Tenant Alpha |
+| Administrator | `beta_admin` / `Password123!` | Tenant Beta |
+| Agent | `agent_id` `agent_alpha_primary` / secret `AgentSecret-Dev-123!` | Tenant Alpha |
 
-Explore the API at [localhost:8080/docs](http://127.0.0.1:8080/docs) while the application is running.
+Change these before any shared use.
 
-Management endpoints (everything except health, login, and the MCP gateway) require an **administrator** bearer token. Results are limited to the administrator's own tenant. Login now requires credentials: `username` and `password` for users, or `agent_id` and `agent_secret` for agents.
+### 4. Run the frontend
 
-Examples:
+For development, with hot reload, in a second terminal:
 
-\`\`\`bash
-curl http://127.0.0.1:8080/api/v1/health
+```bash
+cd frontend
+npm ci
+npm run dev
+```
+
+Then open http://localhost:5173/. Vite proxies `/api` and `/mcp` to the backend on port 8080.
+
+To serve the dashboard from the backend on port 8080 instead:
+
+```bash
+cd frontend
+npm ci
+npm run build
+```
+
+After the build, the backend serves the dashboard at http://127.0.0.1:8080/.
+
+> **Upgrading from an earlier version?** Delete `backend/data/agentfence.db`. The schema gained a column and the audit hash format changed, so the old database will not load. The seed data is recreated on the next start.
+
+## Configuration
+
+All settings come from environment variables. The full list with defaults is in [docs/ARCHITECTURE.md §11](docs/ARCHITECTURE.md#11-configuration). The important ones:
+
+| Variable | Purpose |
+|---|---|
+| `AGENTFENCE_DEBUG` | `true` enables the public development keys. Leave unset elsewhere. |
+| `AGENTFENCE_SECRET_KEY` | Signs identity and delegation tokens. At least 32 characters. |
+| `AGENTFENCE_AUDIT_KEY` | Keys the audit HMAC chain. At least 32 characters, different from the secret key. |
+| `AGENTFENCE_CORS_ORIGINS` | Comma-separated origins allowed to call the API. |
+| `AGENTFENCE_LOGIN_MAX_FAILURES` / `_WINDOW_SECONDS` | Sign-in throttle (default 5 failures per 900 seconds). |
+| `AGENTFENCE_MAX_DEPTH` | Maximum delegation chain depth (default 3). |
+
+## API reference
+
+Interactive documentation is at `/docs` while the server runs.
+
+| Method | Route | Purpose | Access |
+|---|---|---|---|
+| GET | `/api/v1/health` | Health check | Public |
+| POST | `/api/v1/auth/login` | Sign in as a user or agent | Public, throttled |
+| GET | `/api/v1/tenants` | Tenants visible to the caller | Admin |
+| GET | `/api/v1/tenants/{id}` | Tenant details | Admin, own tenant |
+| GET | `/api/v1/agents` | Agent registry | Admin |
+| GET | `/api/v1/tools` | Tool registry with approval state and fingerprint | Admin |
+| POST | `/api/v1/tools/{name}/approve` | Approve a tool's current definition | Admin |
+| GET / POST | `/api/v1/delegations` | List or create delegation grants | Admin |
+| POST | `/api/v1/delegations/revoke/{id}` | Revoke a delegation and its descendants | Admin |
+| GET | `/api/v1/policies` | List policies | Admin |
+| POST | `/api/v1/policies/{id}/toggle` | Enable or disable a policy | Admin, own tenant |
+| POST | `/api/v1/policies/simulate` | Test an authorization decision | Admin |
+| GET | `/api/v1/audit/events` | Audit events (`limit` 1–500) | Admin |
+| GET | `/api/v1/audit/verify` | Verify the audit chain and return its head | Admin |
+| GET | `/api/v1/metrics/overview` | Dashboard metrics | Admin |
+| POST / GET | `/api/v1/simulations/run` | Run the attack lab | Admin |
+| GET | `/api/v1/simulations/results` | Stored simulation results | Admin |
+| POST | `/mcp/v1/call` | Protected tool call | Agent identity + delegation |
+| POST | `/mcp/v1/jsonrpc` | MCP JSON-RPC 2024-11-05 (`initialize`, `tools/list`, `tools/call`) | Agent identity + delegation |
+
+### Example
+
+```bash
 TOKEN=$(curl -s -X POST http://127.0.0.1:8080/api/v1/auth/login \
   -H 'Content-Type: application/json' \
-  -d '{"username":"alpha_admin","password":"Password123!"}' | python -c 'import sys,json;print(json.load(sys.stdin)["access_token"])')
+  -d '{"username":"alpha_admin","password":"Password123!"}' \
+  | python -c 'import sys,json; print(json.load(sys.stdin)["access_token"])')
+
 curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8080/api/v1/audit/verify
 curl -X POST -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8080/api/v1/simulations/run
-\`\`\`
+```
 
-## Attack Simulation Lab
+## Attack simulation lab
 
-The lab includes **ten predefined scenarios** designed to exercise delegation, identity, and authorization controls. Use the dashboard's Attack Lab or call \`POST /api/v1/simulations/run\` and inspect the response. Simulations are tests of the prototype's intended protections, **not** evidence of production-level penetration testing or certification.
+The lab runs **ten predefined scenarios** against the live engine:
 
-### Running tests
+| # | Scenario | Expected protection |
+|---|---|---|
+| 1 | Confused deputy | Non-admin cannot use `admin_override` |
+| 2 | Cross-tenant access | Resource from another tenant is refused |
+| 3 | Privilege escalation | Child delegation cannot widen its parent |
+| 4 | Delegation tampering | Forged or altered token is rejected |
+| 5 | Expired delegation | Expired credential is rejected |
+| 6 | Audience mismatch | Token for another audience is rejected |
+| 7 | Replay | Single-use credential is refused the second time |
+| 8 | Excessive depth | Chain deeper than the limit is refused |
+| 9 | Unauthorized tool | Tool outside the grant is refused |
+| 10 | Missing identity | Call without identity is refused |
 
-\`\`\`bash
+Use the dashboard's Attack Lab, or call `POST /api/v1/simulations/run`. These scenarios test the prototype's intended protections. They are not a penetration test or a certification.
+
+## Testing and CI
+
+```bash
 cd backend
-python -m pip install pytest
 python -m pytest tests -v
-\`\`\`
+```
 
-## Capture Real Screenshots
+The suite has 46 tests:
 
-The repository includes a local Playwright capture utility:
+- `test_security_engine.py`: the original unit tests for tokens, delegation, policy, and audit.
+- `test_p0_regressions.py`: regression tests for each P0 security fix.
+- `test_login_throttle.py`: sign-in throttling.
+- `test_tool_pinning.py`: tool-definition pinning and re-approval.
 
-\`\`\`bash
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs the backend tests and the frontend type-check and build on every push and pull request.
+
+## Capturing screenshots
+
+With the backend running and the frontend built:
+
+```bash
 python -m pip install playwright
 python -m playwright install chromium
 python scripts/capture_readme_screenshots.py --url http://127.0.0.1:8080/
-\`\`\`
+```
 
-Run the command from the **repository root** while the application is running. Images are written to \`docs/screenshots/\` and a Markdown gallery replaces the placeholder between the \`SCREENSHOTS_START\` / \`SCREENSHOTS_END\` markers. Review images for tokens, personal details, and internal information **before pushing**.
+The script signs in as `alpha_admin` (override with `--username` and `--password`, or the `AGENTFENCE_DEMO_USER` and `AGENTFENCE_DEMO_PASSWORD` variables). It writes images to `docs/screenshots/` and updates the gallery between the markers above. Check the images for private information before committing.
 
-Then:
+## Security
 
-\`\`\`bash
-git add README.md docs/screenshots
-git commit -m "docs: add real AgentFence interface screenshots"
-git push origin main
-\`\`\`
+AgentFence is a research prototype. The following are in place and covered by regression tests:
 
-## Security Notes
+- Passwords and agent secrets are verified at sign-in, hashed with PBKDF2-SHA256.
+- Management endpoints require an administrator token and only return the caller's tenant.
+- The gateway takes each tool's action from its registry, never from the request.
+- Delegations are tenant-bound, cannot widen their parent, and are checked on every hop.
+- Single-use credentials are consumed only after authorization succeeds.
+- Policy patterns are case-sensitive, and a restricted resource pattern cannot be bypassed by omitting the resource.
+- Every audit field is covered by an HMAC keyed outside the database.
+- The app refuses to start with public keys outside debug mode. CORS is an explicit allowlist without credentials.
+- Failed sign-ins are throttled, and changed tool definitions are refused until re-approved.
 
-- The seeded accounts, database seeding, mock MCP integration, and demo scenarios are designed for **development/research**.
-- The signing and audit keys in `config.py` are public. The app refuses to start with them unless `AGENTFENCE_DEBUG=true`.
-- Never expose the demonstration service directly to the public internet or use real secrets/test customer data without additional hardening.
-- Audit records are HMAC-chained with a key kept outside the database, so edits and mid-chain changes are detectable. Deleting the newest records is **not** detected inside the database. Periodically publish the chain head (`GET /api/v1/audit/verify` returns it) to external storage to catch truncation.
-- This repository has **no committed LICENSE file** at present; do not assume an open-source license until one is added.
-- Production work would still need a real identity provider, rate limiting on login, secret rotation, deployment controls, TLS, and an external security review.
+Known gaps, all listed in [SECURITY.md](SECURITY.md) and [docs/ARCHITECTURE.md §13](docs/ARCHITECTURE.md#13-known-limitations): throttle state is per process; truncation of the newest audit records is not detected inside the database; the attack lab and audit verification are platform-wide; there is no general rate limiting; and there is no external identity provider.
 
-### Security hardening (P0)
-
-The following were found in a security review and are fixed on this branch with regression tests (`backend/tests/test_p0_regressions.py`):
-
-- Login checks passwords and agent secrets. Passwords are hashed with PBKDF2-SHA256.
-- Management endpoints require an administrator token and are limited to the caller's tenant.
-- Authorization actions come from the server's tool registry, not from request arguments.
-- Delegations are bound to the caller's tenant. Restricted delegations filter search results and require a named resource for single-resource tools. Agents must present a delegation.
-- Single-use delegations are consumed atomically, only after authorization succeeds.
-- Policy patterns are case-sensitive and cannot be bypassed by omitting a resource.
-- Every audit field is covered by the HMAC chain.
-- CORS uses an explicit origin allowlist without credentials.
-- Failed sign-ins are throttled per client and account (`AGENTFENCE_LOGIN_MAX_FAILURES`, default 5 per 15 minutes, returns 429).
-- Tool definitions are pinned. A tool whose description, schema, or risk changes after approval is hidden and refused until an administrator re-approves it with `POST /api/v1/tools/{name}/approve`. Unregistered tools are refused.
-
-Regression tests: `backend/tests/test_p0_regressions.py`, `test_login_throttle.py`, and `test_tool_pinning.py`. CI runs them on every push (`.github/workflows/ci.yml`).
+To report a vulnerability, follow [SECURITY.md](SECURITY.md). Do not open a public issue for it.
 
 ## Roadmap
 
-- [x] Publish pinned backend requirements (`backend/requirements.txt`)
-- [x] Add GitHub Actions to run the test suite and frontend build on every push
+- [x] Pinned backend requirements
+- [x] Verify passwords and agent secrets at sign-in
+- [x] Require administrator tokens on management endpoints
+- [x] Tenant-bound delegations and enforced attenuation
+- [x] Atomic single-use consumption
+- [x] Tamper-evident audit covering every field
+- [x] Startup guard against public keys, restricted CORS
+- [x] Sign-in required for the dashboard
 - [x] Throttle failed sign-ins
 - [x] Pin tool definitions and block changed tools until re-approved
-- [ ] Add automated integration tests (browser-level, against a running server)
-- [ ] Add human approval for high-risk tools
-- [ ] Support an external identity provider (OAuth 2.1 resource-server mode per the MCP authorization spec)
-- [ ] Shared rate-limit store for multi-process deployments
-- [ ] Integrate additional live MCP tool servers
-- [ ] Strengthen identity, secrets management, and policy administration
-- [ ] Publish demo screenshots and architecture documentation
-- [ ] Add an explicit license
+- [x] GitHub Actions for tests and frontend build
+- [ ] Human approval for high-risk tools
+- [ ] Browser-level integration tests against a running server
+- [ ] Shared rate-limit store and audit sequence for multi-process deployments
+- [ ] External identity provider (OAuth 2.1 resource-server mode per the MCP authorization specification)
+- [ ] Asymmetric token signing and key rotation
+- [ ] Real upstream MCP transports in place of the in-process demonstration tools
+- [ ] Add a license
+
+## Contributing
+
+Contributions are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) for setup, the commit format, and the code rules. Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) before changing authorization, delegation, or the audit ledger.
+
+## License
+
+No license file is committed yet. Do not assume an open-source license until one is added.
 
 ## Author
 
-**Abhijeet Badadhe**  
+**Abhijeet Badadhe**
 Cybersecurity student and developer
 
 [GitHub profile](https://github.com/abhijeetbadadhe5-lgtm) · [AgentFence repository](https://github.com/abhijeetbadadhe5-lgtm/AgentFence)
