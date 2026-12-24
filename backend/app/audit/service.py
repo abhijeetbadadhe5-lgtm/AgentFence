@@ -40,20 +40,24 @@ class AuditService:
             last_event = db.query(AuditEvent).order_by(AuditEvent.seq.desc()).first()
             prev_hash = last_event.record_hash if last_event else self.genesis_hash
 
-            # Compute hash-chain link
-            record_hash = security_engine.calculate_audit_hash(
-                previous_hash=prev_hash,
-                request_id=request_id,
-                timestamp=now_iso,
-                tenant_id=tenant_id,
-                user_id=user_id,
-                agent_id=agent_id,
-                tool_name=mcp_tool_name,
-                requested_action=requested_action,
-                resource_id=resource_id,
-                decision=decision,
-                denial_reason=denial_reason
-            )
+            record = {
+                "request_id": request_id,
+                "correlation_id": correlation_id,
+                "timestamp": now_iso,
+                "tenant_id": tenant_id,
+                "user_id": user_id,
+                "agent_id": agent_id,
+                "parent_delegation_id": parent_delegation_id,
+                "delegation_id": delegation_id,
+                "tool_name": mcp_tool_name,
+                "requested_action": requested_action,
+                "resource_id": resource_id,
+                "decision": decision,
+                "denial_reason": denial_reason,
+                "attack_classification": attack_classification,
+                "execution_outcome": execution_outcome,
+            }
+            record_hash = security_engine.calculate_audit_hash(prev_hash, record)
 
             event = AuditEvent(
                 id=security_engine.generate_id("aud"),
@@ -99,20 +103,25 @@ class AuditService:
                     "expected_previous_hash": expected_prev_hash
                 }
 
-            # Recalculate hash of this record
-            calculated_hash = security_engine.calculate_audit_hash(
-                previous_hash=ev.previous_record_hash,
-                request_id=ev.request_id,
-                timestamp=ev.timestamp,
-                tenant_id=ev.tenant_id,
-                user_id=ev.user_id,
-                agent_id=ev.agent_id,
-                tool_name=ev.mcp_tool_name,
-                requested_action=ev.requested_action,
-                resource_id=ev.resource_id,
-                decision=ev.decision,
-                denial_reason=ev.denial_reason
-            )
+            # Recalculate hash of this record over the same fields used at write time
+            record = {
+                "request_id": ev.request_id,
+                "correlation_id": ev.correlation_id,
+                "timestamp": ev.timestamp,
+                "tenant_id": ev.tenant_id,
+                "user_id": ev.user_id,
+                "agent_id": ev.agent_id,
+                "parent_delegation_id": ev.parent_delegation_id,
+                "delegation_id": ev.delegation_id,
+                "tool_name": ev.mcp_tool_name,
+                "requested_action": ev.requested_action,
+                "resource_id": ev.resource_id,
+                "decision": ev.decision,
+                "denial_reason": ev.denial_reason,
+                "attack_classification": ev.attack_classification,
+                "execution_outcome": ev.execution_outcome,
+            }
+            calculated_hash = security_engine.calculate_audit_hash(ev.previous_record_hash, record)
 
             if calculated_hash != ev.record_hash:
                 return False, idx, {

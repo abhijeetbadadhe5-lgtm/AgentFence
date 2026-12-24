@@ -170,24 +170,13 @@ class SecurityEngine:
 
     # --- Hash-Linked Tamper-Evident Audit Logging ---
     @staticmethod
-    def calculate_audit_hash(
-        previous_hash: str,
-        request_id: str,
-        timestamp: str,
-        tenant_id: str,
-        user_id: Optional[str],
-        agent_id: Optional[str],
-        tool_name: str,
-        requested_action: str,
-        resource_id: Optional[str],
-        decision: str,
-        denial_reason: Optional[str]
-    ) -> str:
-        record_content = (
-            f"{previous_hash}|{request_id}|{timestamp}|{tenant_id}|"
-            f"{user_id or ''}|{agent_id or ''}|{tool_name}|{requested_action}|"
-            f"{resource_id or ''}|{decision}|{denial_reason or ''}"
-        )
-        return hashlib.sha256(record_content.encode("utf-8")).hexdigest()
+    def calculate_audit_hash(previous_hash: str, record: Dict[str, Any]) -> str:
+        """HMAC-SHA256 over the previous hash and every audit field. The canonical JSON form
+        avoids delimiter ambiguity. The key lives outside the database, so someone who can
+        edit rows cannot recompute the chain."""
+        canonical = json.dumps({"prev": previous_hash, **record}, sort_keys=True,
+                               separators=(",", ":"), default=str)
+        return hmac.new(settings.AUDIT_HMAC_KEY.encode("utf-8"), canonical.encode("utf-8"),
+                        hashlib.sha256).hexdigest()
 
 security_engine = SecurityEngine()
