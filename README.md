@@ -34,6 +34,7 @@ The project is a **research prototype** for studying confused-deputy attacks, pr
 | ⚛️ **Single-use credentials** | A single-use grant is consumed atomically, only after every other check passes, so a rejected request never burns it. |
 | 📋 **Policy engine** | RBAC and ABAC rules per tenant, ordered by priority. Explicit DENY always wins, and the default is deny. Patterns are case-sensitive. |
 | 🧰 **Tool registry and pinning** | Tools must be registered and enabled. A tool whose definition changes after approval is hidden and refused until an administrator re-approves it. |
+| 🙋 **Human approval** | High-risk tools wait for an administrator. The approval covers one exact call (tenant, tool, agent, and a digest of the arguments), runs once, and expires after 30 minutes. |
 | 🏢 **Tenant isolation** | Identities, delegations, resources, and policies are tenant-bound. Management APIs only return the caller's own tenant. |
 | 🧾 **Tamper-evident audit** | Every field of every decision is covered by an HMAC chain keyed outside the database. A verification endpoint checks the whole chain. |
 | 🚦 **Login throttling** | Failed sign-ins are limited per client and account. |
@@ -73,6 +74,16 @@ The project is a **research prototype** for studying confused-deputy attacks, pr
 
 ![AgentFence — Tenant Management](docs/screenshots/tenants.png)
 <!-- SCREENSHOTS_END -->
+
+## See it working
+
+![Approval flow in the dashboard](docs/screenshots/approval-flow.gif)
+
+With the gateway running (see [Quick start](#quick-start)):
+
+- **Human approval:** `python scripts/demo_approval_flow.py` walks through a high-risk call. The agent's request is held, an administrator approves that one call, and the retry runs once. The same request appears on the dashboard's **Approvals** page.
+- **Prompt injection:** `python examples/prompt_injection_demo/agent_demo.py --mode offline` replays what a model would do if it obeyed a vendor note that tells it to misuse tools. The gateway blocks the admin override and holds the export. Nothing sensitive runs. Add `--mode live` with an Anthropic API key to run a real model through the same gateway. See [examples/prompt_injection_demo](examples/prompt_injection_demo/README.md).
+- **Latency:** [docs/BENCHMARKS.md](docs/BENCHMARKS.md) reports what each gateway check adds per request.
 
 ## Architecture
 
@@ -175,6 +186,18 @@ After the build, the backend serves the dashboard at http://127.0.0.1:8080/.
 
 > **Upgrading from an earlier version?** Delete `backend/data/agentfence.db`. The schema gained a column and the audit hash format changed, so the old database will not load. The seed data is recreated on the next start.
 
+### Or run it in Docker
+
+If you have Docker installed, the image builds the dashboard and runs the gateway on port 8080:
+
+```powershell
+$env:AGENTFENCE_SECRET_KEY = "<random 40+ characters>"
+$env:AGENTFENCE_AUDIT_KEY  = "<a different random 40+ characters>"
+docker compose up --build
+```
+
+Then open http://localhost:8080. The image does not use the public development keys, so you must set both variables. Data lives in a named volume (`docker compose down -v` resets it).
+
 ## Configuration
 
 All settings come from environment variables. The full list with defaults is in [docs/ARCHITECTURE.md §11](docs/ARCHITECTURE.md#11-configuration). The important ones:
@@ -201,6 +224,9 @@ Interactive documentation is at `/docs` while the server runs.
 | GET | `/api/v1/agents` | Agent registry | Admin |
 | GET | `/api/v1/tools` | Tool registry with approval state and fingerprint | Admin |
 | POST | `/api/v1/tools/{name}/approve` | Approve a tool's current definition | Admin |
+| GET | `/api/v1/approvals` | Held high-risk calls (`?status=pending` to filter) | Admin, own tenant |
+| POST | `/api/v1/approvals/{id}/approve` | Approve one held call | Admin, own tenant |
+| POST | `/api/v1/approvals/{id}/deny` | Deny one held call | Admin, own tenant |
 | GET / POST | `/api/v1/delegations` | List or create delegation grants | Admin |
 | POST | `/api/v1/delegations/revoke/{id}` | Revoke a delegation and its descendants | Admin |
 | GET | `/api/v1/policies` | List policies | Admin |
@@ -252,14 +278,23 @@ cd backend
 python -m pytest tests -v
 ```
 
-The suite has 46 tests:
+The suite has 57 backend tests:
 
 - `test_security_engine.py`: the original unit tests for tokens, delegation, policy, and audit.
 - `test_p0_regressions.py`: regression tests for each P0 security fix.
 - `test_login_throttle.py`: sign-in throttling.
 - `test_tool_pinning.py`: tool-definition pinning and re-approval.
+- `test_approvals.py`: human approval for high-risk tools, including expiry, replay, argument changes, and tenant isolation.
 
-[`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs the backend tests and the frontend type-check and build on every push and pull request.
+`tests/e2e/` holds four browser tests. They run against a live server:
+
+```bash
+E2E_BASE_URL=http://127.0.0.1:8080 python -m pytest tests/e2e -v
+```
+
+Lint uses ruff: `python -m ruff check app tests`.
+
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs three jobs on every push and pull request: backend lint and tests, the frontend type-check and build, and the browser tests against a freshly started gateway.
 
 ## Capturing screenshots
 
@@ -286,10 +321,19 @@ AgentFence is a research prototype. The following are in place and covered by re
 - Every audit field is covered by an HMAC keyed outside the database.
 - The app refuses to start with public keys outside debug mode. CORS is an explicit allowlist without credentials.
 - Failed sign-ins are throttled, and changed tool definitions are refused until re-approved.
+- High-risk calls need an administrator's approval for that exact call. The approval cannot widen policy, and it is spent only after every other check passes.
 
 Known gaps, all listed in [SECURITY.md](SECURITY.md) and [docs/ARCHITECTURE.md §13](docs/ARCHITECTURE.md#13-known-limitations): throttle state is per process; truncation of the newest audit records is not detected inside the database; the attack lab and audit verification are platform-wide; there is no general rate limiting; and there is no external identity provider.
 
 To report a vulnerability, follow [SECURITY.md](SECURITY.md). Do not open a public issue for it.
+
+## More documentation
+
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): components, request flow, data model, threat model
+- [docs/DESIGN_DECISIONS.md](docs/DESIGN_DECISIONS.md): why each major choice was made, and what it costs
+- [docs/BENCHMARKS.md](docs/BENCHMARKS.md): what each gateway check adds per request
+- [SECURITY.md](SECURITY.md): reporting vulnerabilities, scope, operator checklist
+- [CONTRIBUTING.md](CONTRIBUTING.md): setup, commit format, code rules
 
 ## Roadmap
 
@@ -304,8 +348,11 @@ To report a vulnerability, follow [SECURITY.md](SECURITY.md). Do not open a publ
 - [x] Throttle failed sign-ins
 - [x] Pin tool definitions and block changed tools until re-approved
 - [x] GitHub Actions for tests and frontend build
-- [ ] Human approval for high-risk tools
-- [ ] Browser-level integration tests against a running server
+- [x] Human approval for high-risk tools, with a dashboard page
+- [x] Browser-level integration tests against a running server
+- [x] Lint in CI (ruff), Dockerfile and compose file
+- [x] Gateway latency benchmark and design decisions write-up
+- [x] Real-agent prompt-injection demo (offline check mode, plus a live mode for an Anthropic API key)
 - [ ] Shared rate-limit store and audit sequence for multi-process deployments
 - [ ] External identity provider (OAuth 2.1 resource-server mode per the MCP authorization specification)
 - [ ] Asymmetric token signing and key rotation

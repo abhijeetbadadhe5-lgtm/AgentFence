@@ -1,0 +1,24 @@
+# Run AgentFence in a container.
+#
+#   1. Set two keys of at least 32 characters in your shell (PowerShell example):
+#        $env:AGENTFENCE_SECRET_KEY = "<random 40+ characters>"
+#        $env:AGENTFENCE_AUDIT_KEY  = "<a different random 40+ characters>"
+#   2. docker compose up --build
+#   3. Open http://localhost:8080 and sign in as alpha_admin / Password123! (seeded test account)
+#
+# The database lives in a named volume, so it survives restarts. Use `docker compose down -v`
+# to reset it.
+services:
+  gateway:
+    build: .
+    ports:
+      - "8080:8080"
+    environment:
+      AGENTFENCE_SECRET_KEY: ${AGENTFENCE_SECRET_KEY:?Set AGENTFENCE_SECRET_KEY to a random value of 32+ characters}
+      AGENTFENCE_AUDIT_KEY: ${AGENTFENCE_AUDIT_KEY:?Set AGENTFENCE_AUDIT_KEY to a different random value of 32+ characters}
+    volumes:
+      - gateway-data:/app/backend/data
+    restart: unless-stopped
+
+volumes:
+  gateway-data:
