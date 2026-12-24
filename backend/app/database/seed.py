@@ -6,6 +6,9 @@ from app.database.session import get_db, init_db
 from app.models.entities import Tenant, User, Agent, MCPTool, ProtectedResource, Policy, DelegationGrant, AuditEvent
 from app.core.security import security_engine
 
+DEV_USER_PASSWORD = "Password123!"
+DEV_AGENT_SECRET = "AgentSecret-Dev-123!"
+
 def seed_database(force: bool = False):
     init_db()
     with get_db() as db:
@@ -25,7 +28,9 @@ def seed_database(force: bool = False):
 
         print("Seeding AgentFence database...")
         now = datetime.now(timezone.utc)
-        default_pwd_hash = security_engine.hash_secret("Password123!")
+        # Development-only credentials. Change or regenerate before any non-local use.
+        default_pwd_hash = security_engine.hash_secret(DEV_USER_PASSWORD)
+        agent_secret_hash = security_engine.hash_secret(DEV_AGENT_SECRET)
 
         # 1. Tenants
         tenant_alpha = Tenant(
@@ -156,6 +161,8 @@ def seed_database(force: bool = False):
                 created_at=now
             ),
         ]
+        for agent in agents:
+            agent.secret_hash = agent_secret_hash
         db.add_all(agents)
         db.flush()
 

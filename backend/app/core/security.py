@@ -3,6 +3,7 @@
 import hashlib
 import hmac
 import json
+import os
 import time
 import uuid
 from datetime import datetime, timezone, timedelta
@@ -23,13 +24,27 @@ class SecurityEngine:
         uid = uuid.uuid4().hex
         return f"{prefix}_{uid[:12]}" if prefix else uid
 
-    # --- Hash-based password / secret verification ---
-    def hash_secret(self, secret: str) -> str:
-        return hashlib.sha256(f"{secret}:{self.secret_key}".encode("utf-8")).hexdigest()
+    # --- Password / client-secret hashing (PBKDF2-HMAC-SHA256 with per-value salt) ---
+    PBKDF2_ITERATIONS = 310_000
 
-    def verify_secret(self, secret: str, hashed: str) -> bool:
-        expected = self.hash_secret(secret)
-        return hmac.compare_digest(expected, hashed)
+    def hash_secret(self, secret: str) -> str:
+        salt = os.urandom(16)
+        digest = hashlib.pbkdf2_hmac("sha256", secret.encode("utf-8"), salt, self.PBKDF2_ITERATIONS)
+        return f"pbkdf2_sha256${self.PBKDF2_ITERATIONS}${salt.hex()}${digest.hex()}"
+
+    def verify_secret(self, secret: str, hashed: Optional[str]) -> bool:
+        if not secret or not hashed:
+            return False
+        try:
+            scheme, iterations, salt_hex, digest_hex = hashed.split("$")
+        except ValueError:
+            return False
+        if scheme != "pbkdf2_sha256":
+            return False
+        candidate = hashlib.pbkdf2_hmac(
+            "sha256", secret.encode("utf-8"), bytes.fromhex(salt_hex), int(iterations)
+        )
+        return hmac.compare_digest(candidate.hex(), digest_hex)
 
     # --- Identity Token Issuance & Verification ---
     def create_identity_token(

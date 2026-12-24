@@ -51,6 +51,7 @@ class Agent(Base):
     role = Column(String(64), default="agent", nullable=False)
     description = Column(Text, nullable=True)
     is_active = Column(Boolean, default=True, nullable=False)
+    secret_hash = Column(String(256), nullable=True)  # PBKDF2 hash of the agent's client secret
     created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
 
     tenant = relationship("Tenant", back_populates="agents")

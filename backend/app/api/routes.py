@@ -33,7 +33,9 @@ async def health(request: Request):
         "engine": "Delegation-Aware Authorization PDP"
     })
 
-# 2. Authentication Login (Dev/Demo flow)
+# 2. Authentication Login (username + password for users, agent_id + agent_secret for agents)
+_INVALID_LOGIN = {"error": "Invalid credentials"}
+
 async def login(request: Request):
     try:
         body = await request.json()
@@ -41,14 +43,16 @@ async def login(request: Request):
         return JSONResponse({"error": "Invalid JSON body"}, status_code=400)
 
     username = body.get("username")
-    tenant_id = body.get("tenant_id")
+    password = body.get("password")
     agent_id = body.get("agent_id")
+    agent_secret = body.get("agent_secret")
 
     with get_db() as db:
         if agent_id:
             agent = db.query(Agent).filter(Agent.id == agent_id).first()
-            if not agent:
-                return JSONResponse({"error": f"Agent '{agent_id}' not found"}, status_code=404)
+            # Same generic error for unknown agent, inactive agent, or bad secret (no enumeration).
+            if not agent or not agent.is_active or not security_engine.verify_secret(agent_secret or "", agent.secret_hash):
+                return JSONResponse(_INVALID_LOGIN, status_code=401)
             token = security_engine.create_identity_token(
                 subject=agent.id,
                 tenant_id=agent.tenant_id,
@@ -65,9 +69,12 @@ async def login(request: Request):
                 "role": agent.role
             })
 
+        if not username:
+            return JSONResponse({"error": "Provide username and password, or agent_id and agent_secret"}, status_code=400)
+
         user = db.query(User).filter(User.username == username).first()
-        if not user:
-            return JSONResponse({"error": f"User '{username}' not found"}, status_code=404)
+        if not user or not security_engine.verify_secret(password or "", user.password_hash):
+            return JSONResponse(_INVALID_LOGIN, status_code=401)
 
         token = security_engine.create_identity_token(
             subject=user.id,
