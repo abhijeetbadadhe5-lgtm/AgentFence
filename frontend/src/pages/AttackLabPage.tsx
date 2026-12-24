@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { api, AttackSimulationResult } from '../services/api';
 
 const SCENARIOS = [
@@ -14,9 +14,32 @@ const SCENARIOS = [
   { key: 'attack_10', name: 'Attack 10: Missing Identity Context', desc: 'Tool call arrives without authenticated identity token' },
 ];
 
+// The API returns keys like "attack_1_confused_deputy". Match on the scenario number followed by "_",
+// so "attack_10_missing_identity" is never taken for "attack_1".
+const scenarioKeyFor = (rawKey: string): string | undefined =>
+  SCENARIOS.find((s) => rawKey === s.key || rawKey.startsWith(s.key + '_'))?.key;
+
 export default function AttackLabPage() {
   const [results, setResults] = useState<Record<string, AttackSimulationResult>>({});
   const [loading, setLoading] = useState(false);
+
+  // On open, show the most recent saved result for each scenario.
+  // The API returns newest first, so the first row seen for a key is the latest.
+  useEffect(() => {
+    api
+      .getSimulationResults()
+      .then((rows) => {
+        const map: Record<string, AttackSimulationResult> = {};
+        rows.forEach((row) => {
+          const scenario = scenarioKeyFor(row.simulation_key);
+          if (scenario && !map[scenario]) {
+            map[scenario] = { ...row, key: row.simulation_key };
+          }
+        });
+        setResults(map);
+      })
+      .catch((e) => console.error(e));
+  }, []);
 
   const runAll = async () => {
     setLoading(true);
@@ -24,12 +47,9 @@ export default function AttackLabPage() {
       const data = await api.runAttackSimulations();
       const map: Record<string, AttackSimulationResult> = {};
       data.forEach((r) => {
-        // Find matching key
-        for (const s of SCENARIOS) {
-          if (r.key.includes(s.key)) {
-            map[s.key] = r;
-            break;
-          }
+        const scenario = scenarioKeyFor(r.key);
+        if (scenario) {
+          map[scenario] = r;
         }
       });
       setResults(map);

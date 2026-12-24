@@ -163,6 +163,13 @@ export interface AttackSimulationResult {
   audit_event_id?: string;
 }
 
+// One row from GET /api/v1/simulations/results, newest first.
+export interface StoredSimulationResult extends Omit<AttackSimulationResult, 'key'> {
+  id: string;
+  simulation_key: string;
+  executed_at: string;
+}
+
 export interface ApprovalInfo {
   id: string;
   tool_name: string;
@@ -297,7 +304,7 @@ export const api = {
     return res.json();
   },
 
-  async getSimulationResults(): Promise<any[]> {
+  async getSimulationResults(): Promise<StoredSimulationResult[]> {
     const res = await authFetch(`${API_BASE}/api/v1/simulations/results`);
     return res.json();
   },
