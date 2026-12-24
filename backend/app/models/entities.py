@@ -208,16 +208,6 @@ class AuditEvent(Base):
     previous_record_hash = Column(String(64), nullable=False)
     record_hash = Column(String(64), nullable=False, unique=True, index=True)
 
-class ReplayIdentifier(Base):
-    __tablename__ = "replay_identifiers"
-
-    id = Column(String(64), primary_key=True)
-    jti = Column(String(64), unique=True, nullable=False, index=True)
-    delegation_id = Column(String(64), nullable=False, index=True)
-    consumer_agent_id = Column(String(64), nullable=False)
-    consumed_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
-    expires_at = Column(DateTime(timezone=True), nullable=False)
-
 class AttackSimulationResult(Base):
     __tablename__ = "attack_simulation_results"
 

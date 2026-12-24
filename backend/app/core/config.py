@@ -44,15 +44,6 @@ class Settings:
     # Database
     DATABASE_URL: str = os.getenv("DATABASE_URL", f"sqlite:///{SQLITE_PATH.as_posix()}")
     
-    # MCP Gateway Settings
-    UPSTREAM_MCP_HOST: str = os.getenv("UPSTREAM_MCP_HOST", "127.0.0.1")
-    UPSTREAM_MCP_PORT: int = int(os.getenv("UPSTREAM_MCP_PORT", "8001"))
-    UPSTREAM_ALLOWLIST: list = [
-        "http://127.0.0.1:8001",
-        "http://localhost:8001",
-        "mock://sample-upstream-mcp"
-    ]
-    
     # Audit Integrity
     AUDIT_GENESIS_HASH: str = "0000000000000000000000000000000000000000000000000000000000000000"
 
