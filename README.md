@@ -167,23 +167,39 @@ Activate the environment:
 source .venv/bin/activate
 \`\`\`
 
-Install core dependencies used in the application:
+Install the pinned dependencies (add the dev file to run the tests):
 
 \`\`\`bash
-python -m pip install starlette uvicorn sqlalchemy PyJWT
+python -m pip install -r requirements.txt -r requirements-dev.txt
 \`\`\`
 
-> A complete pinned backend requirements file is not currently committed. Further dependencies may be required by individual modules; see the imports when setting up a new machine.
+AgentFence refuses to start with its public development keys unless debug mode is on. For local development, enable debug mode and launch the server while in **backend/**:
 
-Launch the server while in **backend/**:
-
-\`\`\`bash
+**Windows PowerShell**
+\`\`\`powershell
+$env:AGENTFENCE_DEBUG = "true"
 uvicorn app.main:app --host 127.0.0.1 --port 8080 --reload
 \`\`\`
+
+**Linux/macOS**
+\`\`\`bash
+AGENTFENCE_DEBUG=true uvicorn app.main:app --host 127.0.0.1 --port 8080 --reload
+\`\`\`
+
+For any other deployment, set your own keys instead (both at least 32 characters) and leave debug mode off:
+
+\`\`\`bash
+export AGENTFENCE_SECRET_KEY="<random 32+ chars>"
+export AGENTFENCE_AUDIT_KEY="<different random 32+ chars>"
+\`\`\`
+
+> **Upgrading from an earlier version?** Delete \`backend/data/agentfence.db\`. The schema gained a column, and the audit hash format changed, so the old database will not load correctly. The seed data is recreated on the next start.
 
 - **Backend/API:** http://127.0.0.1:8080/
 - **Health:** http://127.0.0.1:8080/api/v1/health
 - **API reference:** http://127.0.0.1:8080/docs
+
+**Development sign-in (seeded, local only):** the dashboard and management API use administrator accounts. For example, `alpha_admin` / `Password123!` for Tenant Alpha, or `beta_admin` / `Password123!` for Tenant Beta. Agents sign in with `agent_id` and `agent_secret`, for example `agent_alpha_primary` / `AgentSecret-Dev-123!`. Change these before any shared use.
 
 The backend root shows the React app **only if** a compiled \`frontend/dist/\` exists.
 
@@ -231,12 +247,17 @@ With \`frontend/dist/\` generated, Starlette serves the built web UI at **http:/
 
 Explore the API at [localhost:8080/docs](http://127.0.0.1:8080/docs) while the application is running.
 
+Management endpoints (everything except health, login, and the MCP gateway) require an **administrator** bearer token. Results are limited to the administrator's own tenant. Login now requires credentials: `username` and `password` for users, or `agent_id` and `agent_secret` for agents.
+
 Examples:
 
 \`\`\`bash
 curl http://127.0.0.1:8080/api/v1/health
-curl http://127.0.0.1:8080/api/v1/audit/verify
-curl -X POST http://127.0.0.1:8080/api/v1/simulations/run
+TOKEN=$(curl -s -X POST http://127.0.0.1:8080/api/v1/auth/login \
+  -H 'Content-Type: application/json' \
+  -d '{"username":"alpha_admin","password":"Password123!"}' | python -c 'import sys,json;print(json.load(sys.stdin)["access_token"])')
+curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8080/api/v1/audit/verify
+curl -X POST -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8080/api/v1/simulations/run
 \`\`\`
 
 ## Attack Simulation Lab
@@ -273,16 +294,31 @@ git push origin main
 
 ## Security Notes
 
-- The included login, database seeding, mock MCP integration, and demo scenarios are designed for **development/research**.
+- The seeded accounts, database seeding, mock MCP integration, and demo scenarios are designed for **development/research**.
+- The signing and audit keys in `config.py` are public. The app refuses to start with them unless `AGENTFENCE_DEBUG=true`.
 - Never expose the demonstration service directly to the public internet or use real secrets/test customer data without additional hardening.
-- Hash-linked audit records can make modifications detectable; they are **not externally immutable**.
+- Audit records are HMAC-chained with a key kept outside the database, so edits and mid-chain changes are detectable. Deleting the newest records is **not** detected inside the database. Periodically publish the chain head (`GET /api/v1/audit/verify` returns it) to external storage to catch truncation.
 - This repository has **no committed LICENSE file** at present; do not assume an open-source license until one is added.
-- Production work would need stronger credential management, dependency locking, deployment controls, TLS, and security reviews.
+- Production work would still need a real identity provider, rate limiting on login, secret rotation, deployment controls, TLS, and an external security review.
+
+### Security hardening (P0)
+
+The following were found in a security review and are fixed on this branch with regression tests (`backend/tests/test_p0_regressions.py`):
+
+- Login checks passwords and agent secrets. Passwords are hashed with PBKDF2-SHA256.
+- Management endpoints require an administrator token and are limited to the caller's tenant.
+- Authorization actions come from the server's tool registry, not from request arguments.
+- Delegations are bound to the caller's tenant. Restricted delegations filter search results and require a named resource for single-resource tools. Agents must present a delegation.
+- Single-use delegations are consumed atomically, only after authorization succeeds.
+- Policy patterns are case-sensitive and cannot be bypassed by omitting a resource.
+- Every audit field is covered by the HMAC chain.
+- CORS uses an explicit origin allowlist without credentials.
 
 ## Roadmap
 
-- [ ] Publish pinned backend requirements and reproducible environment
-- [ ] Add automated integration tests and GitHub Actions
+- [x] Publish pinned backend requirements (`backend/requirements.txt`)
+- [ ] Add GitHub Actions to run the test suite on every push
+- [ ] Add automated integration tests
 - [ ] Integrate additional live MCP tool servers
 - [ ] Strengthen identity, secrets management, and policy administration
 - [ ] Publish demo screenshots and architecture documentation
